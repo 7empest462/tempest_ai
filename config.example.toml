@@ -1,0 +1,73 @@
+# Tempest AI Configuration (Example)
+# Copy this file to `config.toml` and customize it locally.
+# Your local `config.toml` should not be committed to Git.
+
+# ==========================================
+# 🌊 MODEL STACK (Defaults)
+# ==========================================
+# These defaults are conservative and should work with most local setups.
+planner_model = "llama3.2:3b"
+executor_model = "qwen2.5-coder:1.5b"
+verifier_model = "llama3.2:3b"
+
+# If running a single backend that swaps prompts, you can enable this later.
+vram_time_sharing = false
+
+# ==========================================
+# ⚙️ SAMPLING PARAMETERS (Safe Defaults)
+# ==========================================
+# Lower temperatures = more deterministic; adjust to taste.
+temp_planning = 0.2
+temp_execution = 0.2
+top_p_planning = 0.9
+top_p_execution = 0.9
+repeat_penalty_planning = 1.1
+repeat_penalty_execution = 1.1
+ctx_planning = 8192
+ctx_execution = 8192
+
+# ==========================================
+# 🧹 BASE SETTINGS
+# ==========================================
+# Primary model used by legacy tool engine flows (if applicable).
+model = "llama3.2:3b"
+tool_engine = "legacy"
+
+# Optional cloud/backends — leave blank unless configured.
+# If set, ensure you keep any keys or paths private in your local config.toml.
+gemini_model = ""
+kalosm_model = ""
+
+# Storage and UI
+history_path = "history.json"
+db_path = "fleet.db"
+encrypt_history = false
+tui_theme = "Solarized (dark)"
+
+# Server Ports
+nexus_port = 8080
+metrics_port = 7777
+
+# Memory and Attention
+pa_memory_mb = 2048
+paged_attn = true
+
+# ==========================================
+# 🌐 OLLAMA REMOTE CLIENT (Optional)
+# ==========================================
+[ollama_remote]
+enabled = false
+host = "localhost"
+port = 11434
+user = ""
+api_key = ""
+
+# ==========================================
+# ⚡ MLX PRESETS (Optional)
+# ==========================================
+# You can define presets here if you use MLX. Leave empty for now.
+[mlx_presets]
+# Example:
+# [mlx_presets.small_default]
+# path = "/path/to/model"
+# description = "Small local model"

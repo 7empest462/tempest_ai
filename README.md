@@ -171,6 +171,12 @@ Open **`http://localhost:8080`** in your browser after launching with `./tempest
 
 ---
 
+## Getting Started: Configuration
+
+Tempest AI reads settings from a local `config.toml`. To keep your personal settings private and make onboarding easy for new users, the repository includes a `config.example.toml` you can copy and customize locally. The repository’s `.gitignore` excludes `config.toml` by default.
+
+1) Create your local config from the example
+
 ## 📦 Project Structure
 
 ```

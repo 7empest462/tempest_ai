@@ -33,3 +33,6 @@ out/
 # Local Development & Scratch
 scratch/
 test_tools.rs
+
+# Personal/local config
+config.toml
