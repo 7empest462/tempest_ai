@@ -56,6 +56,15 @@ export interface FileItem {
 
 export type BackgroundIntensity = 'subtle' | 'medium' | 'full';
 
+interface MonacoSettings {
+  fontSize: number;
+  fontFamily: string;
+  minimap: boolean;
+  wordWrap: boolean;
+  lineNumbers: boolean;
+  theme: string;
+}
+
 interface TempestState {
   // Connection
   isConnected: boolean;
@@ -142,7 +151,9 @@ interface TempestState {
   updateActiveFileContent: (content: string) => void;
   isFileEditable: boolean;
   setFileEditable: (val: boolean) => void;
+  monacoSettings: MonacoSettings;
 
+  updateMonacoSettings: (newSettings: Partial<MonacoSettings>) => void;
   // Layout States
   isEditorFocused: boolean;
   setEditorFocused: (val: boolean) => void;
@@ -302,6 +313,23 @@ export const useStore = create<TempestState>()(
       setSafeModeRequest: (req) => set({ safeModeRequest: req }),
       setAskUserRequest: (req) => set({ askUserRequest: req }),
 
+      monacoSettings: {
+        fontSize: 13,
+        fontFamily: '"JetBrains Mono", monospace',
+        minimap: false,
+        wordWrap: true,
+        lineNumbers: true,
+        theme: 'vs-dark',
+      } as MonacoSettings,
+
+      updateMonacoSettings: (newSettings: Partial<MonacoSettings>) =>
+        set((state) => ({
+          ...state,                    // Spread the full current state
+          monacoSettings: {
+            ...state.monacoSettings,
+            ...newSettings,
+          },
+        })),
       // Memories
       memories: [],
       setMemories: (memories) => set({ memories }),

@@ -11,6 +11,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useStore } from '../store';
+import { MonacoSettingsPanel } from './MonacoSettingsPanel';
 
 export function SettingsPanel() {
   const {
@@ -261,6 +262,9 @@ export function SettingsPanel() {
           </div>
         </div>
       </div>
+
+      {/* Monaco Editor Settings */}
+      <MonacoSettingsPanel />
 
       {/* Extra Info */}
       <div className="p-3 bg-accent/5 rounded-lg border border-accent/15 flex flex-col gap-2 text-xs text-muted-foreground font-mono mb-4">

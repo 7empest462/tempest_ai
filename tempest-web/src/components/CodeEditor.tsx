@@ -1,5 +1,6 @@
 import Editor, { loader } from '@monaco-editor/react';
 import { useStore } from '../store';
+import * as monaco from 'monaco-editor';
 
 // Configure Monaco to load from local assets served by Vite
 loader.config({
@@ -55,6 +56,21 @@ export function CodeEditor() {
     txt: 'plaintext',
   };
 
+  const monacoSettings = useStore(state => state.monacoSettings);
+
+  const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
+    readOnly: !isFileEditable,
+    minimap: { enabled: monacoSettings.minimap },
+    fontSize: monacoSettings.fontSize,
+    fontFamily: monacoSettings.fontFamily,
+    wordWrap: monacoSettings.wordWrap ? 'on' : 'off',
+    lineNumbers: monacoSettings.lineNumbers ? 'on' : 'off',
+    scrollBeyondLastLine: false,
+    smoothScrolling: true,
+    cursorBlinking: 'smooth',
+    theme: monacoSettings.theme,
+    automaticLayout: true,
+  };
   const language = extMap[activeFile.ext.toLowerCase()] || 'plaintext';
 
   return (
@@ -66,7 +82,7 @@ export function CodeEditor() {
       <Editor
         height="100%"
         language={language}
-        theme="vs-dark"
+        theme={monacoSettings.theme || 'vs-dark'}
         value={activeFile.content}
         onChange={(val) => useStore.getState().updateActiveFileContent(val || '')}
         beforeMount={(monaco) => {
@@ -99,17 +115,11 @@ export function CodeEditor() {
             });
           }
         }}
-        options={{
-          readOnly: !isFileEditable,
-          minimap: { enabled: false },
-          fontSize: 13,
-          fontFamily: '"JetBrains Mono", monospace',
-          scrollBeyondLastLine: false,
-          smoothScrolling: true,
-          cursorBlinking: 'smooth',
-        }}
+        options={editorOptions}
         loading={
-          <div className="text-accent animate-pulse font-mono text-sm p-4">Loading editor...</div>
+          <div className="text-accent animate-pulse font-mono text-sm p-4">
+            Loading editor...
+          </div>
         }
       />
     </div>

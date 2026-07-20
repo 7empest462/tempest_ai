@@ -1,0 +1,1 @@
+import{Or as e,kr as t}from"./vendor-monaco-DdX54sLI.js";export{e as conf,t as language};

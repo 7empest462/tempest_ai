@@ -58,13 +58,13 @@ pub async fn clipboard(
     description = "Sends a native macOS/Linux desktop notification. Use this to alert the user when a long-running task completes."
 )]
 pub async fn notify(title: String, message: String) -> Result<serde_json::Value, ToolError> {
-    #[cfg(target_os = "macos")]
-    {
+    if cfg!(target_os = "macos") {
         let script = format!(
             "display notification \"{}\" with title \"{}\" sound name \"Glass\"",
             message.replace('"', "\\\""),
             title.replace('"', "\\\"")
         );
+
         let output = Command::new("osascript")
             .arg("-e")
             .arg(&script)
@@ -72,6 +72,7 @@ pub async fn notify(title: String, message: String) -> Result<serde_json::Value,
             .map_err(|e| {
                 ToolError::ExecutionFailed(format!("Failed to execute osascript: {}", e))
             })?;
+
         if output.status.success() {
             Ok(serde_json::Value::String(format!(
                 "🔔 Notification sent: {} — {}",
@@ -84,14 +85,12 @@ pub async fn notify(title: String, message: String) -> Result<serde_json::Value,
                 err
             )))
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    {
+    } else if cfg!(target_os = "linux") {
         let output = Command::new("notify-send")
             .arg(&title)
             .arg(&message)
             .output();
+
         match output {
             Ok(o) if o.status.success() => Ok(serde_json::Value::String(format!(
                 "🔔 Notification sent: {} — {}",
@@ -108,12 +107,7 @@ pub async fn notify(title: String, message: String) -> Result<serde_json::Value,
                 "notify-send not found. Install with: sudo apt install libnotify-bin".to_string(),
             )),
         }
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = title;
-        let _ = message;
+    } else {
         Ok(serde_json::Value::String(
             "Notification not supported on this platform.".to_string(),
         ))

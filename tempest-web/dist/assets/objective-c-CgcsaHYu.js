@@ -1,0 +1,1 @@
+import{bn as e,xn as t}from"./vendor-monaco-DdX54sLI.js";export{e as conf,t as language};

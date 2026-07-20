@@ -29,6 +29,7 @@ const extensionMap: Record<string, string> = {
   c: 'c',
   cpp: 'cpp',
   h: 'cpp',
+  txt: 'plaintext',
   cmake: 'cmake',
   sshconfig: 'properties',
   'ssh-config': 'properties',

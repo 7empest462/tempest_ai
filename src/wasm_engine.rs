@@ -5,6 +5,53 @@
 use miette::{Result, miette};
 use wasmtime::*;
 
+#[derive(Clone, Copy, Debug)]
+pub enum CalcOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl CalcOp {
+    pub fn export_name(&self) -> &'static str {
+        match self {
+            CalcOp::Add => "add",
+            CalcOp::Sub => "sub",
+            CalcOp::Mul => "mul",
+            CalcOp::Div => "div",
+        }
+    }
+}
+
+pub trait IntoCalcOp {
+    fn into_calc_op(self) -> Result<CalcOp>;
+}
+
+impl IntoCalcOp for CalcOp {
+    fn into_calc_op(self) -> Result<CalcOp> { Ok(self) }
+}
+
+impl IntoCalcOp for &str {
+    fn into_calc_op(self) -> Result<CalcOp> {
+        match self {
+            "add" => Ok(CalcOp::Add),
+            "sub" => Ok(CalcOp::Sub),
+            "mul" => Ok(CalcOp::Mul),
+            "div" => Ok(CalcOp::Div),
+            other => Err(miette!("Unknown calculator operation: '{}'", other)),
+        }
+    }
+}
+
+impl IntoCalcOp for String {
+    fn into_calc_op(self) -> Result<CalcOp> { self.as_str().into_calc_op() }
+}
+
+impl IntoCalcOp for &String {
+    fn into_calc_op(self) -> Result<CalcOp> { self.as_str().into_calc_op() }
+}
+
 pub struct WasmSandboxEngine {
     engine: Engine,
     calculator_module: Module,
@@ -57,7 +104,9 @@ impl WasmSandboxEngine {
         })
     }
 
-    pub fn run_calculator(&self, lh: i32, rh: i32, op: &str) -> Result<i32> {
+    pub fn run_calculator<O: IntoCalcOp>(&self, lh: i32, rh: i32, op: O) -> Result<i32> {
+        let op: CalcOp = op.into_calc_op()?;
+
         let limits = StoreLimitsBuilder::new()
             .memory_size(1024 * 1024 * 16)
             .build(); // 16MB cap
@@ -72,9 +121,10 @@ impl WasmSandboxEngine {
         let instance = Instance::new(&mut store, &self.calculator_module, &[])
             .map_err(|e| miette!("Failed to instantiate module: {:?}", e))?;
 
+        let export = op.export_name();
         let func = instance
-            .get_typed_func::<(i32, i32), i32>(&mut store, op)
-            .map_err(|_| miette!("Calculator operation '{}' not found in WASM module", op))?;
+            .get_typed_func::<(i32, i32), i32>(&mut store, export)
+            .map_err(|_| miette!("Calculator operation '{}' not found in WASM module", export))?;
 
         let res = func
             .call(&mut store, (lh, rh))
@@ -137,16 +187,16 @@ mod tests {
     fn test_wasm_calculator_ops() {
         let engine = WasmSandboxEngine::new().unwrap();
 
-        let add = engine.run_calculator(10, 20, "add").unwrap();
+        let add = engine.run_calculator(10, 20, CalcOp::Add).unwrap();
         assert_eq!(add, 30);
 
-        let sub = engine.run_calculator(50, 15, "sub").unwrap();
+        let sub = engine.run_calculator(50, 15, CalcOp::Sub).unwrap();
         assert_eq!(sub, 35);
 
-        let mul = engine.run_calculator(6, 7, "mul").unwrap();
+        let mul = engine.run_calculator(6, 7, CalcOp::Mul).unwrap();
         assert_eq!(mul, 42);
 
-        let div = engine.run_calculator(100, 4, "div").unwrap();
+        let div = engine.run_calculator(100, 4, CalcOp::Div).unwrap();
         assert_eq!(div, 25);
     }
 
@@ -160,3 +210,4 @@ mod tests {
         );
     }
 }
+

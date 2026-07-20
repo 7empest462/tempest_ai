@@ -29,6 +29,12 @@ const getLanguageFromPath = (path: string): string => {
     cpp: 'cpp',
     h: 'cpp',
     txt: 'plaintext',
+    cmake: 'cmake',
+    sshconfig: 'properties',
+    "ssh-config": 'properties',
+    ssh: 'properties',
+    asm: 'x86asm',
+    s: 'x86asm',
   };
   return extMap[ext] || 'plaintext';
 };
