@@ -138,10 +138,10 @@ quant = "Q8_0"
 # 🌐 OLLAMA REMOTE CLIENT
 # ==========================================
 [ollama_remote]
-enabled = true
-host = "Robs-MacBook-Air.local"
-port = 9168
-user = "7empest_mac"
-api_key = "156b7a7c66754e84822a3a330aff13b6.lnWYF5YiFhV-imwKIylQ6Fxy"
+enabled = 
+host = ""
+port = 
+user = ""
+api_key = ""
 
 
