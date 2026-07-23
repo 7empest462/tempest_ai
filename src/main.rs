@@ -63,6 +63,10 @@ struct Cli {
     #[arg(long)]
     mlx: bool,
 
+    /// Enable Test-Driven Development (TDD) Mode (Red-Green-Refactor)
+    #[arg(long)]
+    tdd: bool,
+
     /// Use Google Gemini API as the Backend (requires GEMINI_API_KEY env var)
     #[arg(long)]
     gemini: bool,
@@ -625,6 +629,9 @@ async fn main() -> Result<()> {
                 .tool_engine
                 .clone()
                 .unwrap_or_else(|| "legacy".to_string()),
+            verification_enabled: config.verification_enabled,
+            max_auto_fix_attempts: config.max_auto_fix_attempts,
+            tdd_mode: Some(cli.tdd || config.tdd_mode.unwrap_or(false)),
         },
     )
     .await?;

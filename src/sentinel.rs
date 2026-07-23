@@ -80,6 +80,7 @@ impl SentinelManager {
                 "Hallucination Guard".into(),
                 "File I/O Overwatch".into(),
                 "Fake Result Guard".into(),
+                "Post-Edit Verifier".into(),
             ],
         };
 

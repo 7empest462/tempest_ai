@@ -138,9 +138,11 @@ pub struct Agent {
     pub rules: crate::rules::RuleEngine,
     pub recent_failures: Arc<DashMap<String, usize>>,
     pub sentinel: crate::sentinel::SentinelManager,
+    pub verifier: crate::verification::VerificationManager,
     pub editor_context: Arc<Mutex<Option<Value>>>,
     pub safe_mode: Arc<AtomicBool>,
     pub hardcore_mode: Arc<AtomicBool>,
+    pub tdd_mode: Arc<AtomicBool>,
     pub tool_stats: Arc<DashMap<String, (usize, usize)>>,
     pub tool_repetition_stack: ToolRepetitionStack,
     pub planner_model: Option<String>,
@@ -809,11 +811,74 @@ impl<'a> AgentStream<'a> {
                     }
                 }
 
-                if was_modifying {
+                if was_modifying && self.agent.verifier.enabled {
+                    let mut verification_failures = Vec::new();
+
+                    // 1. Run specialized VerificationManager on all modified files
+                    for call in &calls {
+                        let parsed_obj = match &call.function.arguments {
+                            Value::Object(map) => Some(map.clone()),
+                            Value::String(s) => {
+                                serde_json::from_str::<serde_json::Map<String, Value>>(s).ok()
+                            }
+                            _ => None,
+                        };
+                        if let Some(args) = &parsed_obj {
+                            for key in &["path", "TargetFile", "file_path", "target_file"] {
+                                if let Some(p_str) = args.get(*key).and_then(|v| v.as_str()) {
+                                    let p = std::path::PathBuf::from(p_str);
+                                    if p.exists() {
+                                        let v_res = self.agent.verifier.verify_file(&p).await;
+                                        if !v_res.is_valid {
+                                            let mut diag_str = format!(
+                                                "File '{}': {}\n",
+                                                p.display(),
+                                                v_res.summary
+                                            );
+                                            for diag in &v_res.diagnostics {
+                                                diag_str.push_str(&format!(
+                                                    "  - [{}] {}\n",
+                                                    diag.severity, diag.message
+                                                ));
+                                            }
+                                            verification_failures.push((
+                                                format!("Post-Edit Verifier ({})", p.display()),
+                                                diag_str,
+                                            ));
+                                        } else {
+                                            let test_res =
+                                                self.agent.verifier.run_impacted_tests(&p).await;
+                                            if !test_res.is_valid {
+                                                let mut test_diag_str = format!(
+                                                    "Impacted Tests '{}': {}\n",
+                                                    p.display(),
+                                                    test_res.summary
+                                                );
+                                                for diag in &test_res.diagnostics {
+                                                    test_diag_str.push_str(&format!(
+                                                        "  - [{}] {}\n",
+                                                        diag.severity, diag.message
+                                                    ));
+                                                }
+                                                verification_failures.push((
+                                                    format!(
+                                                        "Impacted Test Sentinel ({})",
+                                                        p.display()
+                                                    ),
+                                                    test_diag_str,
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Run configured verification hooks (or default fallback hooks)
                     let hooks_to_run = if !self.decomposer.hooks.is_empty() {
                         self.decomposer.hooks.clone()
                     } else {
-                        // Fallback logic
                         let mut fallbacks = Vec::new();
                         if std::path::Path::new("Cargo.toml").exists() {
                             fallbacks.push(crate::turn_kit::VerificationHook {
@@ -823,8 +888,6 @@ impl<'a> AgentStream<'a> {
                         }
                         fallbacks
                     };
-
-                    let mut verification_failures = Vec::new();
 
                     for hook in hooks_to_run {
                         let tx_opt = self.agent.event_tx.lock().clone();
@@ -1152,6 +1215,7 @@ impl<'a> AgentStream<'a> {
     }
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct AgentConfig {
     pub planner_model: Option<String>,
     pub executor_model: Option<String>,
@@ -1178,6 +1242,9 @@ pub struct AgentConfig {
     pub vram_time_sharing: bool,
     pub ollama_remote: Option<crate::OllamaRemoteConfig>,
     pub tool_engine: String,
+    pub verification_enabled: Option<bool>,
+    pub max_auto_fix_attempts: Option<usize>,
+    pub tdd_mode: Option<bool>,
 }
 
 impl Agent {
@@ -1830,9 +1897,14 @@ impl Agent {
             event_tx,
             tool_rx: Arc::new(tokio::sync::Mutex::new(None)),
             sentinel: crate::sentinel::SentinelManager::new(),
+            verifier: crate::verification::VerificationManager::new(
+                config.verification_enabled.unwrap_or(true),
+                config.max_auto_fix_attempts.unwrap_or(6),
+            ),
             editor_context: Arc::new(Mutex::new(None)),
             safe_mode: Arc::new(AtomicBool::new(false)),
             hardcore_mode: Arc::new(AtomicBool::new(false)),
+            tdd_mode: Arc::new(AtomicBool::new(config.tdd_mode.unwrap_or(false))),
 
             tool_stats: Arc::new(DashMap::new()),
             tool_repetition_stack: Arc::new(Mutex::new(Vec::new())),
@@ -5394,6 +5466,7 @@ mod tests {
                 vram_time_sharing: false,
                 ollama_remote: None,
                 tool_engine: "legacy".to_string(),
+                ..Default::default()
             },
         )
         .await;
@@ -5447,6 +5520,7 @@ mod tests {
                 vram_time_sharing: true,
                 ollama_remote: None,
                 tool_engine: "legacy".to_string(),
+                ..Default::default()
             },
         )
         .await
@@ -5506,6 +5580,7 @@ mod tests {
                 vram_time_sharing: false,
                 ollama_remote: None,
                 tool_engine: "legacy".to_string(),
+                ..Default::default()
             },
         )
         .await
@@ -5590,6 +5665,7 @@ mod tests {
                 vram_time_sharing: false,
                 ollama_remote: None,
                 tool_engine: "legacy".to_string(),
+                ..Default::default()
             },
         )
         .await
@@ -5725,6 +5801,7 @@ The user is asking me to list the contents of the `./src/` directory."#;
                 vram_time_sharing: false,
                 ollama_remote: None,
                 tool_engine: "legacy".to_string(),
+                ..Default::default()
             },
         )
         .await

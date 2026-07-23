@@ -48,6 +48,7 @@ async fn test_in_memory_state_store() {
             vram_time_sharing: false,
             ollama_remote: None,
             tool_engine: "legacy".to_string(),
+            ..Default::default()
         },
     )
     .await

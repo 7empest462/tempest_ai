@@ -50,6 +50,7 @@ async fn test_verification_hook_execution_on_modify() {
             vram_time_sharing: false,
             ollama_remote: None,
             tool_engine: "legacy".to_string(),
+            ..Default::default()
         },
     )
     .await

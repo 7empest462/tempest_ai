@@ -29,6 +29,7 @@ pub mod tools;
 pub mod tui;
 pub mod turn_kit;
 pub mod vector_brain;
+pub mod verification;
 pub mod wasm_engine;
 
 use serde::{Deserialize, Serialize};
@@ -102,6 +103,9 @@ pub struct AppConfig {
     pub pa_memory_mb: Option<usize>,
     pub vram_time_sharing: Option<bool>,
     pub tool_engine: Option<String>,
+    pub verification_enabled: Option<bool>,
+    pub max_auto_fix_attempts: Option<usize>,
+    pub tdd_mode: Option<bool>,
 }
 
 impl Default for AppConfig {
@@ -178,6 +182,9 @@ impl Default for AppConfig {
             vram_time_sharing: Some(false),
             ollama_remote: None,
             tool_engine: Some("legacy".to_string()),
+            verification_enabled: Some(true),
+            max_auto_fix_attempts: Some(6),
+            tdd_mode: Some(false),
         }
     }
 }

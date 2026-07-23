@@ -29,7 +29,9 @@ pub trait IntoCalcOp {
 }
 
 impl IntoCalcOp for CalcOp {
-    fn into_calc_op(self) -> Result<CalcOp> { Ok(self) }
+    fn into_calc_op(self) -> Result<CalcOp> {
+        Ok(self)
+    }
 }
 
 impl IntoCalcOp for &str {
@@ -45,11 +47,15 @@ impl IntoCalcOp for &str {
 }
 
 impl IntoCalcOp for String {
-    fn into_calc_op(self) -> Result<CalcOp> { self.as_str().into_calc_op() }
+    fn into_calc_op(self) -> Result<CalcOp> {
+        self.as_str().into_calc_op()
+    }
 }
 
 impl IntoCalcOp for &String {
-    fn into_calc_op(self) -> Result<CalcOp> { self.as_str().into_calc_op() }
+    fn into_calc_op(self) -> Result<CalcOp> {
+        self.as_str().into_calc_op()
+    }
 }
 
 pub struct WasmSandboxEngine {
@@ -210,4 +216,3 @@ mod tests {
         );
     }
 }
-
