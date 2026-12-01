@@ -130,3 +130,82 @@ pub async fn multi_edit(
         path_owned
     )))
 }
+
+// ── replace_file_content ───────────────────────────────────────────────────────
+
+#[skg_tool(
+    name = "replace_file_content",
+    description = "MANDATORY TOOL FOR EDITING EXISTING FILES. Replaces a target block of text in an existing file with new content, preserving the rest of the file intact."
+)]
+pub async fn replace_file_content(
+    path: String,
+    target_content: String,
+    replacement_content: String,
+    start_line: Option<usize>,
+    end_line: Option<usize>,
+    ctx: &ToolCallContext,
+) -> Result<serde_json::Value, ToolError> {
+    let path_owned = shellexpand::tilde(&path).to_string();
+    let path_buf = std::path::PathBuf::from(&path_owned);
+
+    let tool_ctx = ctx
+        .deps::<std::sync::Arc<crate::tools::ToolContext>>()
+        .ok_or_else(|| ToolError::ExecutionFailed("Missing ToolContext dependency".to_string()))?;
+
+    let old_content = tokio::task::spawn_blocking({
+        let path_clone = path_buf.clone();
+        move || {
+            std::fs::read_to_string(&path_clone).map_err(|e| {
+                ToolError::ExecutionFailed(format!(
+                    "Failed to read file {}: {}",
+                    path_clone.display(),
+                    e
+                ))
+            })
+        }
+    })
+    .await
+    .map_err(|e| ToolError::ExecutionFailed(format!("Task join error: {}", e)))??;
+
+    let edit_chunk = crate::tools::editing::EditChunk {
+        start_line,
+        end_line,
+        target: target_content,
+        replacement: replacement_content,
+    };
+
+    let new_content = crate::tools::editing::apply_multi_edit(&old_content, &[edit_chunk])
+        .map_err(|e| ToolError::ExecutionFailed(format!("Replace content failed: {}", e)))?;
+
+    let content_for_write = new_content.clone();
+    let path_clone = path_buf.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), ToolError> {
+        if let Some(parent) = path_clone.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ToolError::ExecutionFailed(format!("Failed to create parent directories: {}", e))
+            })?;
+        }
+        std::fs::write(&path_clone, &content_for_write).map_err(|e| {
+            ToolError::ExecutionFailed(format!(
+                "Failed to write file {}: {}",
+                path_clone.display(),
+                e
+            ))
+        })?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| ToolError::ExecutionFailed(format!("Task join error: {}", e)))??;
+
+    if let Some(tx) = &tool_ctx.tx {
+        let _ = tx.try_send(crate::tui::AgentEvent::EditorEdit {
+            path: path_owned.clone(),
+            content: new_content,
+        });
+    }
+
+    Ok(serde_json::Value::String(format!(
+        "Successfully replaced target content in {}.",
+        path_owned
+    )))
+}

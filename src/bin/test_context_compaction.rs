@@ -1,10 +1,15 @@
 use ollama_rs::generation::chat::{ChatMessage, MessageRole};
 use std::collections::HashMap;
+use std::io::Write;
 use tempest_ai::context_manager::{estimate_tokens, needs_compaction};
 use tempest_ai::vector_brain::VectorBrain;
 
 fn main() {
-    println!("🧪 [TEST]: Starting Context Compaction & Vector Retrieval Verification...");
+    let mut out = std::io::stdout();
+    let _ = writeln!(
+        out,
+        "🧪 [TEST]: Starting Context Compaction & Vector Retrieval Verification..."
+    );
 
     // 1. Validate Token Estimation & Compaction Thresholds
     let system_prompt = ChatMessage::new(
@@ -22,7 +27,7 @@ fn main() {
 
     let messages = vec![system_prompt, user_msg_1, assistant_msg_1];
     let estimated = estimate_tokens(&messages);
-    println!("📊 Estimated token count: {} tokens", estimated);
+    let _ = writeln!(out, "📊 Estimated token count: {} tokens", estimated);
     assert!(
         estimated > 0,
         "Estimated token count should be greater than zero"
@@ -30,11 +35,14 @@ fn main() {
 
     // Check compaction trigger threshold (e.g. limit 50, threshold 42)
     let comp_needed = needs_compaction(&messages, 50);
-    println!("🔔 Compaction needed for limit 50: {}", comp_needed);
+    let _ = writeln!(out, "🔔 Compaction needed for limit 50: {}", comp_needed);
     assert!(comp_needed, "Should trigger compaction when limit is low");
 
     // 2. Validate Conversation Turn Segmentation & Semantic Vector Retrieval
-    println!("🧠 [TEST]: Verifying Semantic Retrieval via VectorBrain...");
+    let _ = writeln!(
+        out,
+        "🧠 [TEST]: Verifying Semantic Retrieval via VectorBrain..."
+    );
     let mut brain = VectorBrain::new();
 
     // Generate mock embeddings for distinct technical contexts
@@ -73,32 +81,36 @@ fn main() {
     let query_vector_db = vec![0.9, 0.1, 0.0, 0.0]; // High database similarity
     let hits_db = brain.search(&query_vector_db, 2);
 
-    println!("🔍 Searching for database-related context...");
+    let _ = writeln!(out, "🔍 Searching for database-related context...");
     assert!(!hits_db.is_empty(), "Search should return hits");
-    println!("Top Hit: {}", hits_db[0].0.text);
-    println!("Top Hit Similarity: {:.2}", hits_db[0].1);
-    assert!(
-        hits_db[0].1 >= 0.70,
-        "Database similarity score should be high"
-    );
-    assert!(
-        hits_db[0].0.text.contains("port 5432"),
-        "Should retrieve the correct database text"
-    );
+    if let Some((entry, score)) = hits_db.first() {
+        let _ = writeln!(out, "Top Hit: {}", entry.text);
+        let _ = writeln!(out, "Top Hit Similarity: {:.2}", score);
+        assert!(*score >= 0.70, "Database similarity score should be high");
+        assert!(
+            entry.text.contains("port 5432"),
+            "Should retrieve the correct database text"
+        );
+    }
 
     // Query 2: Styling / CSS related question
     let query_vector_css = vec![0.0, 0.95, 0.05, 0.0]; // High CSS similarity
     let hits_css = brain.search(&query_vector_css, 2);
 
-    println!("🔍 Searching for CSS-related context...");
+    let _ = writeln!(out, "🔍 Searching for CSS-related context...");
     assert!(!hits_css.is_empty(), "Search should return hits");
-    println!("Top Hit: {}", hits_css[0].0.text);
-    println!("Top Hit Similarity: {:.2}", hits_css[0].1);
-    assert!(hits_css[0].1 >= 0.70, "CSS similarity score should be high");
-    assert!(
-        hits_css[0].0.text.contains("error code 0x800F081F"),
-        "Should retrieve the correct CSS error text"
-    );
+    if let Some((entry, score)) = hits_css.first() {
+        let _ = writeln!(out, "Top Hit: {}", entry.text);
+        let _ = writeln!(out, "Top Hit Similarity: {:.2}", score);
+        assert!(*score >= 0.70, "CSS similarity score should be high");
+        assert!(
+            entry.text.contains("error code 0x800F081F"),
+            "Should retrieve the correct CSS error text"
+        );
+    }
 
-    println!("✅ [TEST]: Context Compaction and Semantic Memory recall tests passed successfully!");
+    let _ = writeln!(
+        out,
+        "✅ [TEST]: Context Compaction and Semantic Memory recall tests passed successfully!"
+    );
 }

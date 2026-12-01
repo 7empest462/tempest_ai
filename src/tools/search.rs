@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,20 +26,7 @@ impl AgentTool for SemanticSearchTool {
         "Searches the project's conceptual index. Best for finding 'how' things are done or locating logic by meaning rather than exact keywords."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<SemanticSearchArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<SemanticSearchArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -95,20 +82,7 @@ impl AgentTool for GrepSearchTool {
         "Performs a fast keyword search across the project. Use this for finding exact variable names, function calls, or error strings."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GrepSearchArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GrepSearchArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -204,20 +178,7 @@ impl AgentTool for IndexFileSemanticallyTool {
         "Manually parses and indexes a local file into your conceptual search index. Use this to 'train' yourself on new codebase logic."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<IndexFileSemanticallyArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<IndexFileSemanticallyArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -310,20 +271,7 @@ impl AgentTool for IndexFileConceptuallyTool {
         "Parses a local file, generates conceptual summaries for each chunk using a background sub-agent, and indexes both raw text and summaries semantically."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<IndexFileConceptuallyArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<IndexFileConceptuallyArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {

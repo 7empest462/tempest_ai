@@ -1,17 +1,14 @@
+use criterion::profiler::Profiler;
 use criterion::{Criterion, criterion_group, criterion_main};
-use ollama_rs::Ollama;
-use parking_lot::Mutex;
+use pprof::ProfilerGuard;
 use serde_json::json;
 use skg_tool::ToolDyn;
+use std::ffi::c_int;
+use std::fs::File;
 use std::hint::black_box;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use tempest_ai::checkpoint::CheckpointManager;
-use tempest_ai::inference::Backend;
+use std::io::Write;
+use std::path::Path;
 use tempest_ai::tools::{AgentTool, ToolContext};
-use tempest_ai::vector_brain::VectorBrain;
-use tokio::sync::RwLock;
-use tokio::sync::mpsc;
 
 // Imports
 use tempest_ai::tools::file::ReadFileTool as LegacyReadFileTool;
@@ -23,144 +20,148 @@ use tempest_ai::tools::wasm_sandbox::WasmSafeCalculatorTool as LegacyWasmSafeCal
 use tempest_ai::tools::csv::QueryCsvTool as LegacyQueryCsvTool;
 use tempest_ai::tools::skg_tools::csv::QueryCsvTool as SkgQueryCsvTool;
 
-fn create_mock_context() -> (ToolContext, skg_tool::ToolCallContext) {
-    let (tx, _) = mpsc::channel(1);
-    let (_, tool_rx_inner) = mpsc::channel(1);
-    let tool_rx = Arc::new(tokio::sync::Mutex::new(Some(tool_rx_inner)));
+fn bench_tool_pair<L: AgentTool, S: ToolDyn>(
+    c: &mut Criterion,
+    runtime: &tokio::runtime::Runtime,
+    legacy_id: &str,
+    legacy_tool: L,
+    skg_id: &str,
+    skg_tool: S,
+    args: &serde_json::Value,
+) {
+    c.bench_function(legacy_id, |b| {
+        b.to_async(runtime).iter(|| async {
+            let (context, _) = ToolContext::mock_with_skg(1).unwrap();
+            let result = legacy_tool.execute(args, context).await.unwrap();
+            black_box(result);
+        })
+    });
 
-    let context = ToolContext {
-        ollama: Ollama::default(),
-        backend: Arc::new(RwLock::new(Backend::Ollama(
-            Ollama::default(),
-            "mxbai-embed-large".to_string(),
-        ))),
-        model: "test".to_string(),
-        sub_agent_model: "test".to_string(),
-        embedding_model: "mxbai-embed-large".to_string(),
-        history: Arc::new(Mutex::new(vec![])),
-        task_context: Arc::new(Mutex::new("test".to_string())),
-        vector_brain: Arc::new(Mutex::new(VectorBrain::new())),
-        telemetry: Arc::new(Mutex::new("test".to_string())),
-        tx: Some(tx),
-        tool_rx,
-        recent_tool_calls: Arc::new(dashmap::DashMap::new()),
-        brain_path: std::path::PathBuf::from("test"),
-        is_root: Arc::new(AtomicBool::new(false)),
-        all_tools: vec![],
-        checkpoint_mgr: Arc::new(Mutex::new(CheckpointManager::new(10))),
-        memory_store: Arc::new(Mutex::new(
-            tempest_ai::memory::MemoryStore::new("test".to_string()).unwrap(),
-        )),
-    };
+    c.bench_function(skg_id, |b| {
+        b.to_async(runtime).iter(|| async {
+            let (_, skg_ctx) = ToolContext::mock_with_skg(1).unwrap();
+            let result = skg_tool.call(args.clone(), &skg_ctx).await.unwrap();
+            black_box(result);
+        })
+    });
+}
 
-    let skg_ctx = skg_tool::ToolCallContext::with_deps(
-        layer0::id::OperatorId::new("tempest-agent"),
-        Arc::new(Arc::new(context.clone())),
-    );
-
-    (context, skg_ctx)
+fn bench_temp_file_tool_pair<L: AgentTool, S: ToolDyn>(
+    c: &mut Criterion,
+    legacy_id: &str,
+    legacy_tool: L,
+    skg_id: &str,
+    skg_tool: S,
+    payload: &str,
+    build_args: impl FnOnce(&str) -> serde_json::Value,
+) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let temp_file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(&temp_file, payload).unwrap();
+    let args = build_args(temp_file.path().to_str().unwrap());
+    bench_tool_pair(c, &runtime, legacy_id, legacy_tool, skg_id, skg_tool, &args);
 }
 
 fn bench_read_file_comparison(c: &mut Criterion) {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-
-    // Create a temporary file for testing
-    let temp_file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(&temp_file, "Hello, world! Benchmark comparison payload!").unwrap();
-    let file_path = temp_file.path().to_str().unwrap().to_string();
-
-    c.bench_function("legacy_read_file", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (context, _) = create_mock_context();
-            let args = json!({ "path": file_path });
-            let tool = LegacyReadFileTool;
-            let result = tool.execute(&args, context).await.unwrap();
-            black_box(result);
-        })
-    });
-
-    c.bench_function("skg_read_file", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (_, skg_ctx) = create_mock_context();
-            let args = json!({ "path": file_path });
-            let tool = SkgReadFileTool::new();
-            let result = tool.call(args, &skg_ctx).await.unwrap();
-            black_box(result);
-        })
-    });
+    bench_temp_file_tool_pair(
+        c,
+        "legacy_read_file",
+        LegacyReadFileTool,
+        "skg_read_file",
+        SkgReadFileTool::new(),
+        "Hello, world! Benchmark comparison payload!",
+        |path| json!({ "path": path }),
+    );
 }
 
 fn bench_wasm_safe_calc_comparison(c: &mut Criterion) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-
-    c.bench_function("legacy_wasm_safe_calc", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (context, _) = create_mock_context();
-            let args = json!({
-                "lh": 42,
-                "rh": 10,
-                "op": "add"
-            });
-            let tool = LegacyWasmSafeCalcTool;
-            let result = tool.execute(&args, context).await.unwrap();
-            black_box(result);
-        })
+    let args = json!({
+        "lh": 42,
+        "rh": 10,
+        "op": "add"
     });
 
-    c.bench_function("skg_wasm_safe_calc", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (_, skg_ctx) = create_mock_context();
-            let args = json!({
-                "lh": 42,
-                "rh": 10,
-                "op": "add"
-            });
-            let tool = SkgWasmSafeCalcTool::new();
-            let result = tool.call(args, &skg_ctx).await.unwrap();
-            black_box(result);
-        })
-    });
+    bench_tool_pair(
+        c,
+        &runtime,
+        "legacy_wasm_safe_calc",
+        LegacyWasmSafeCalcTool,
+        "skg_wasm_safe_calc",
+        SkgWasmSafeCalcTool::new(),
+        &args,
+    );
 }
 
 fn bench_query_csv_comparison(c: &mut Criterion) {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-
-    // Create a temporary CSV file
-    let temp_file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(&temp_file, "id,name,role\n1,Alice,Engineer\n2,Bob,Product").unwrap();
-    let csv_path = temp_file.path().to_str().unwrap().to_string();
-
-    c.bench_function("legacy_query_csv", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (context, _) = create_mock_context();
-            let args = json!({
+    bench_temp_file_tool_pair(
+        c,
+        "legacy_query_csv",
+        LegacyQueryCsvTool,
+        "skg_query_csv",
+        SkgQueryCsvTool::new(),
+        "id,name,role\n1,Alice,Engineer\n2,Bob,Product",
+        |csv_path| {
+            json!({
                 "csv_path": csv_path,
                 "action": "inspect_headers"
-            });
-            let tool = LegacyQueryCsvTool;
-            let result = tool.execute(&args, context).await.unwrap();
-            black_box(result);
-        })
-    });
-
-    c.bench_function("skg_query_csv", |b| {
-        b.to_async(&runtime).iter(|| async {
-            let (_, skg_ctx) = create_mock_context();
-            let args = json!({
-                "csv_path": csv_path,
-                "action": "inspect_headers"
-            });
-            let tool = SkgQueryCsvTool::new();
-            let result = tool.call(args, &skg_ctx).await.unwrap();
-            black_box(result);
-        })
-    });
+            })
+        },
+    );
 }
 
-criterion_group!(
-    benches,
-    bench_read_file_comparison,
-    bench_wasm_safe_calc_comparison,
-    bench_query_csv_comparison
-);
+struct FlamegraphProfiler<'a> {
+    frequency: c_int,
+    active_profiler: Option<ProfilerGuard<'a>>,
+}
+
+impl<'a> FlamegraphProfiler<'a> {
+    /// Creates a CPU sampling profiler at `frequency` Hz for Criterion `--profile-time` runs.
+    fn new(frequency: c_int) -> Self {
+        Self {
+            frequency,
+            active_profiler: None,
+        }
+    }
+}
+
+fn write_flamegraph(
+    profiler: ProfilerGuard<'_>,
+    benchmark_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(benchmark_dir)?;
+    let output_path = benchmark_dir.join("flamegraph.svg");
+    let output_file = File::create(&output_path)?;
+    let report = profiler.report().build()?;
+    report.flamegraph(output_file)?;
+    Ok(())
+}
+
+impl<'a> Profiler for FlamegraphProfiler<'a> {
+    fn start_profiling(&mut self, _benchmark_id: &str, _benchmark_dir: &Path) {
+        match ProfilerGuard::new(self.frequency) {
+            Ok(guard) => self.active_profiler = Some(guard),
+            Err(err) => {
+                let _ = writeln!(std::io::stderr(), "Failed to start pprof profiler: {err}");
+            }
+        }
+    }
+
+    fn stop_profiling(&mut self, _benchmark_id: &str, benchmark_dir: &Path) {
+        let Some(profiler) = self.active_profiler.take() else {
+            return;
+        };
+        if let Err(err) = write_flamegraph(profiler, benchmark_dir) {
+            let _ = writeln!(std::io::stderr(), "Failed to write pprof flamegraph: {err}");
+        }
+    }
+}
+
+criterion_group! {
+    name = benches;
+    config = Criterion::default().with_profiler(FlamegraphProfiler::new(100));
+    targets = bench_read_file_comparison,
+        bench_wasm_safe_calc_comparison,
+        bench_query_csv_comparison
+}
 criterion_main!(benches);

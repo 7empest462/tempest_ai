@@ -4,7 +4,7 @@ use crate::vector_brain::VectorBrain;
 use async_trait::async_trait;
 use colored::*;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -111,18 +111,7 @@ impl AgentTool for TreeTool {
         "Shows a recursive directory tree view. Excludes hidden directories and common noise (node_modules, target, .git) by default."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings.into_generator().into_root_schema_for::<TreeArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TreeArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -170,20 +159,7 @@ impl AgentTool for ProjectAtlasTool {
         "📍 SYSTEM MAP: Generates/reads the local '.tempest_atlas.md' file. This is a NATIVE tool; do not attempt to call external 'atlas' binaries or Python scripts (e.g., /usr/bin/atlas_cli.py)."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<ProjectAtlasArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ProjectAtlasArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -235,8 +211,9 @@ impl AgentTool for ProjectAtlasTool {
 
                 tokio::spawn(async move {
                     let b = backend.read().await;
+                    let err_tx = tx.clone();
                     if let Err(e) = run_semantic_indexing(&b, brain, &brain_path, true, tx).await {
-                        eprintln!("{} Background indexing FAILED: {}", "❌".red().bold(), e);
+                        notify_indexing_failure(err_tx, e).await;
                     }
                 });
 
@@ -250,48 +227,32 @@ impl AgentTool for ProjectAtlasTool {
     }
 }
 
-pub async fn run_semantic_indexing(
-    backend: &crate::inference::Backend,
-    brain_lock: Arc<Mutex<VectorBrain>>,
-    brain_path: &Path,
-    force: bool,
+/// Reports background semantic indexing errors to the logger and event channel.
+pub(crate) async fn notify_indexing_failure(
     tx: Option<tokio::sync::mpsc::Sender<AgentEvent>>,
-) -> Result<()> {
-    let update = |msg: String| {
-        let tx_clone = tx.clone();
-        tokio::spawn(async move {
-            if let Some(ref sender) = tx_clone {
-                let _ = sender.send(AgentEvent::SystemUpdate(msg)).await;
-            } else {
-                println!("{}", msg);
-            }
-        });
-    };
-
-    // 1. Check if we need to do anything
-    {
-        let mut brain = brain_lock.lock();
-        if !brain.entries.is_empty() && !force {
-            return Ok(());
-        }
-        if force {
-            update(
-                "🔄 Forced re-indexing triggered. Clearing old conceptual map..."
-                    .yellow()
-                    .bold()
-                    .to_string(),
-            );
-            brain.entries.clear();
-        }
+    err: impl std::fmt::Display,
+) {
+    let msg = format!("❌ Background indexing FAILED: {}", err);
+    tracing::error!("{}", msg);
+    if let Some(sender) = tx {
+        let _ = sender.send(AgentEvent::SystemUpdate(msg)).await;
     }
+}
 
-    update(
-        "📍 Initializing Semantic Project Map..."
-            .blue()
-            .bold()
-            .to_string(),
-    );
+fn emit_atlas_status(tx: &Option<tokio::sync::mpsc::Sender<AgentEvent>>, msg: String) {
+    let tx_clone = tx.clone();
+    tokio::spawn(async move {
+        if let Some(ref sender) = tx_clone {
+            let _ = sender.send(AgentEvent::SystemUpdate(msg)).await;
+        } else {
+            tracing::info!("{}", msg);
+        }
+    });
+}
 
+fn collect_indexable_files(
+    tx: &Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+) -> Vec<std::path::PathBuf> {
     let extensions = [
         "rs", "toml", "md", "py", "js", "ts", "c", "cpp", "h", "sql", "sh",
     ];
@@ -320,13 +281,10 @@ pub async fn run_semantic_indexing(
         }
     }
 
-    if files_to_index.is_empty() {
-        return Ok(());
-    }
-
-    let mut total_files = files_to_index.len();
+    let total_files = files_to_index.len();
     if total_files > MAX_FILES_TO_INDEX {
-        update(
+        emit_atlas_status(
+            tx,
             format!(
                 "⚠️ Project is large ({} files). Capping initial index at {} files for safety.",
                 total_files, MAX_FILES_TO_INDEX
@@ -335,10 +293,112 @@ pub async fn run_semantic_indexing(
             .to_string(),
         );
         files_to_index.truncate(MAX_FILES_TO_INDEX);
-        total_files = MAX_FILES_TO_INDEX;
+    }
+    files_to_index
+}
+
+fn chunk_file_content(content: &str, chunk_size: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current_chunk = String::new();
+    for line in content.lines() {
+        if current_chunk.len() + line.len() > chunk_size && !current_chunk.is_empty() {
+            chunks.push(current_chunk.clone());
+            current_chunk.clear();
+        }
+        current_chunk.push_str(line);
+        current_chunk.push('\n');
+    }
+    if !current_chunk.is_empty() {
+        chunks.push(current_chunk);
+    }
+    chunks
+}
+
+async fn index_file_entries(
+    backend: &crate::inference::Backend,
+    brain_lock: &Arc<Mutex<VectorBrain>>,
+    path: &Path,
+    tx: &Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+) {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if content.trim().is_empty() {
+        return;
     }
 
-    update(
+    let chunks = chunk_file_content(&content, 6000);
+    for (i, chunk) in chunks.iter().enumerate() {
+        match backend.generate_embeddings(chunk).await {
+            Ok(embedding) => {
+                let mut brain = brain_lock.lock();
+                brain.add_entry(
+                    chunk.clone(),
+                    embedding,
+                    format!("{} (Chunk {})", path.to_string_lossy(), i + 1),
+                    std::collections::HashMap::new(),
+                );
+            }
+            Err(e) => {
+                emit_atlas_status(
+                    tx,
+                    format!(
+                        "⚠️ Failed to index {} chunk {}: {}",
+                        path.display(),
+                        i + 1,
+                        e
+                    )
+                    .yellow()
+                    .to_string(),
+                );
+            }
+        }
+        // 🌪️ Prevent Metal memory spike by yielding to the OS
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    }
+}
+
+pub async fn run_semantic_indexing(
+    backend: &crate::inference::Backend,
+    brain_lock: Arc<Mutex<VectorBrain>>,
+    brain_path: &Path,
+    force: bool,
+    tx: Option<tokio::sync::mpsc::Sender<AgentEvent>>,
+) -> Result<()> {
+    // 1. Check if we need to do anything
+    {
+        let mut brain = brain_lock.lock();
+        if !brain.entries.is_empty() && !force {
+            return Ok(());
+        }
+        if force {
+            emit_atlas_status(
+                &tx,
+                "🔄 Forced re-indexing triggered. Clearing old conceptual map..."
+                    .yellow()
+                    .bold()
+                    .to_string(),
+            );
+            brain.entries.clear();
+        }
+    }
+
+    emit_atlas_status(
+        &tx,
+        "📍 Initializing Semantic Project Map..."
+            .blue()
+            .bold()
+            .to_string(),
+    );
+
+    let files_to_index = collect_indexable_files(&tx);
+    if files_to_index.is_empty() {
+        return Ok(());
+    }
+
+    let total_files = files_to_index.len();
+    emit_atlas_status(
+        &tx,
         format!(
             "🔍 Processing conceptual embeddings for {} files...",
             total_files
@@ -348,65 +408,18 @@ pub async fn run_semantic_indexing(
     );
 
     for (idx, path) in files_to_index.into_iter().enumerate() {
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if content.trim().is_empty() {
-                continue;
-            }
-
-            let chunk_size = 6000;
-            let mut chunks = Vec::new();
-            let mut current_chunk = String::new();
-            for line in content.lines() {
-                if current_chunk.len() + line.len() > chunk_size && !current_chunk.is_empty() {
-                    chunks.push(current_chunk.clone());
-                    current_chunk.clear();
-                }
-                current_chunk.push_str(line);
-                current_chunk.push('\n');
-            }
-            if !current_chunk.is_empty() {
-                chunks.push(current_chunk);
-            }
-
-            if idx % 10 == 0 && idx > 0 {
-                update(
-                    format!(
-                        "⏳ Indexing progress: {}/{} files complete...",
-                        idx, total_files
-                    )
-                    .dimmed()
-                    .to_string(),
-                );
-            }
-
-            for (i, chunk) in chunks.iter().enumerate() {
-                match backend.generate_embeddings(chunk).await {
-                    Ok(embedding) => {
-                        let mut brain = brain_lock.lock();
-                        brain.add_entry(
-                            chunk.clone(),
-                            embedding,
-                            format!("{} (Chunk {})", path.to_string_lossy(), i + 1),
-                            std::collections::HashMap::new(),
-                        );
-                    }
-                    Err(e) => {
-                        update(
-                            format!(
-                                "⚠️ Failed to index {} chunk {}: {}",
-                                path.display(),
-                                i + 1,
-                                e
-                            )
-                            .yellow()
-                            .to_string(),
-                        );
-                    }
-                }
-                // 🌪️ Prevent Metal memory spike by yielding to the OS
-                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-            }
+        if idx % 10 == 0 && idx > 0 {
+            emit_atlas_status(
+                &tx,
+                format!(
+                    "⏳ Indexing progress: {}/{} files complete...",
+                    idx, total_files
+                )
+                .dimmed()
+                .to_string(),
+            );
         }
+        index_file_entries(backend, &brain_lock, &path, &tx).await;
     }
 
     let entries_count = {
@@ -416,14 +429,20 @@ pub async fn run_semantic_indexing(
     };
 
     if entries_count > 0 {
-        update(
+        emit_atlas_status(
+            &tx,
             "✅ Project indexing complete. Conceptual search is now ENABLED."
                 .green()
                 .bold()
                 .to_string(),
         );
     } else {
-        update("⚠️ Project indexing finished, but no conceptual embeddings were created. Semantic search will be limited.".yellow().to_string());
+        emit_atlas_status(
+            &tx,
+            "⚠️ Project indexing finished, but no conceptual embeddings were created. Semantic search will be limited."
+                .yellow()
+                .to_string(),
+        );
     }
 
     Ok(())

@@ -3,16 +3,22 @@
 // ==========================================
 
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use tempest_monitor::system_helper::get_services;
 
 // ── list_system_services ───────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "list_system_services",
-    description = "Lists all background system services (Launchd on macOS, Systemd on Linux) and their current status (running, stopped, status code). Default: Summary + Top 15. Use limit=0 for full list (NOT RECOMMENDED for large systems)."
-)]
-pub async fn list_system_services(
+skg_sync_tool! {
+    struct: ListSystemServicesTool,
+    name: "list_system_services",
+    description: "Lists all background system services (Launchd on macOS, Systemd on Linux) and their current status (running, stopped, status code). Default: Summary + Top 15. Use limit=0 for full list (NOT RECOMMENDED for large systems).",
+    fn: list_system_services(
+        limit: Option<usize>,
+        filter: Option<String>,
+        @ctx
+    )
+}
+
+pub fn list_system_services(
     limit: Option<usize>,
     filter: Option<String>,
     _ctx: &ToolCallContext,

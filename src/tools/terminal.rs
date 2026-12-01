@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -48,20 +48,7 @@ impl AgentTool for TerminalSpawnTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<TerminalSpawnArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TerminalSpawnArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -126,7 +113,7 @@ impl AgentTool for TerminalSpawnTool {
                 match reader.read(&mut buf) {
                     Ok(0) => break, // EOF
                     Ok(n) => {
-                        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                        let text = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).to_string();
                         // Filter out basic ANSI escape codes to make it easier for the AI to read
                         // We use a simple regex or just string replacement for the most common ones.
                         let clean_text = text;
@@ -197,20 +184,7 @@ impl AgentTool for TerminalInputTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<TerminalInputArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TerminalInputArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -284,20 +258,7 @@ impl AgentTool for TerminalReadTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<TerminalReadArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TerminalReadArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -355,20 +316,7 @@ impl AgentTool for TerminalCloseTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<TerminalCloseArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TerminalCloseArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {

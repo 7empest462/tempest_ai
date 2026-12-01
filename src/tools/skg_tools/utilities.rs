@@ -4,19 +4,21 @@
 // Replaces the legacy AgentTool utilities tools.
 
 use skg_tool::ToolError;
-use skg_tool_macro::skg_tool;
 use std::process::Command;
 
 // ── clipboard ──────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "clipboard",
-    description = "Read from or write to the system clipboard. Use 'read' to get clipboard contents, or 'write' to copy text to the clipboard so the user can paste it."
-)]
-pub async fn clipboard(
-    action: String,
-    content: Option<String>,
-) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: ClipboardTool,
+    name: "clipboard",
+    description: "Read from or write to the system clipboard. Use 'read' to get clipboard contents, or 'write' to copy text to the clipboard so the user can paste it.",
+    fn: clipboard(
+        action: String,
+        content: Option<String>,
+    )
+}
+
+pub fn clipboard(action: String, content: Option<String>) -> Result<serde_json::Value, ToolError> {
     match action.as_str() {
         "write" => {
             let text = content.ok_or_else(|| {
@@ -53,11 +55,17 @@ pub async fn clipboard(
 
 // ── notify ─────────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "notify",
-    description = "Sends a native macOS/Linux desktop notification. Use this to alert the user when a long-running task completes."
-)]
-pub async fn notify(title: String, message: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: NotifyTool,
+    name: "notify",
+    description: "Sends a native macOS/Linux desktop notification. Use this to alert the user when a long-running task completes.",
+    fn: notify(
+        title: String,
+        message: String,
+    )
+}
+
+pub fn notify(title: String, message: String) -> Result<serde_json::Value, ToolError> {
     if cfg!(target_os = "macos") {
         let script = format!(
             "display notification \"{}\" with title \"{}\" sound name \"Glass\"",
@@ -116,11 +124,17 @@ pub async fn notify(title: String, message: String) -> Result<serde_json::Value,
 
 // ── env_var ────────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "env_var",
-    description = "Read environment variables. Use 'get' to read a specific variable or 'list' to show all exported variables."
-)]
-pub async fn env_var(action: String, name: Option<String>) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: EnvVarTool,
+    name: "env_var",
+    description: "Read environment variables. Use 'get' to read a specific variable or 'list' to show all exported variables.",
+    fn: env_var(
+        action: String,
+        name: Option<String>,
+    )
+}
+
+pub fn env_var(action: String, name: Option<String>) -> Result<serde_json::Value, ToolError> {
     match action.as_str() {
         "get" => {
             let var_name = name.ok_or_else(|| {
@@ -138,8 +152,8 @@ pub async fn env_var(action: String, name: Option<String>) -> Result<serde_json:
             let vars: Vec<String> = std::env::vars()
                 .take(50)
                 .map(|(k, v)| {
-                    let truncated = if v.len() > 100 {
-                        format!("{}...", &v[..100])
+                    let truncated = if v.chars().count() > 100 {
+                        format!("{}...", v.chars().take(100).collect::<String>())
                     } else {
                         v
                     };
@@ -159,11 +173,17 @@ pub async fn env_var(action: String, name: Option<String>) -> Result<serde_json:
 
 // ── chmod ──────────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "chmod",
-    description = "Change file or directory permissions using standard Unix mode strings (e.g., '755', '644', '+x')."
-)]
-pub async fn chmod(path: String, mode: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: ChmodTool,
+    name: "chmod",
+    description: "Change file or directory permissions using standard Unix mode strings (e.g., '755', '644', '+x').",
+    fn: chmod(
+        path: String,
+        mode: String,
+    )
+}
+
+pub fn chmod(path: String, mode: String) -> Result<serde_json::Value, ToolError> {
     let path_expanded = shellexpand::tilde(&path).to_string();
 
     #[cfg(unix)]
@@ -200,11 +220,14 @@ pub async fn chmod(path: String, mode: String) -> Result<serde_json::Value, Tool
 
 // ── calculator ─────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "calculator",
-    description = "Evaluates an arbitrary mathematical expression natively within the agent. Can only evaluate one expression at a time."
-)]
-pub async fn calculator(expression: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: CalculatorTool,
+    name: "calculator",
+    description: "Evaluates an arbitrary mathematical expression natively within the agent. Can only evaluate one expression at a time.",
+    fn: calculator(expression: String)
+}
+
+pub fn calculator(expression: String) -> Result<serde_json::Value, ToolError> {
     match evalexpr::eval(&expression) {
         Ok(value) => Ok(serde_json::Value::String(value.to_string())),
         Err(e) => Err(ToolError::ExecutionFailed(format!(

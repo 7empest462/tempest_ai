@@ -4,7 +4,6 @@
 
 use plotters::prelude::*;
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use std::path::Path;
 
 #[derive(serde::Deserialize, Debug, schemars::JsonSchema)]
@@ -16,11 +15,22 @@ pub struct SeriesData {
 
 // ── generate_graph ─────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "generate_graph",
-    description = "Generates a PNG graph/chart (line or scatter) from structured numeric data and saves it to a specified output_path. Provide 'chart_type' ('line' or 'scatter'), 'title', 'output_path' (e.g. 'chart.png'), and 'series' (array of objects with 'name', 'x', 'y' arrays)."
-)]
-pub async fn generate_graph(
+skg_sync_tool! {
+    struct: GenerateGraphTool,
+    name: "generate_graph",
+    description: "Generates a PNG graph/chart (line or scatter) from structured numeric data and saves it to a specified output_path. Provide 'chart_type' ('line' or 'scatter'), 'title', 'output_path' (e.g. 'chart.png'), and 'series' (array of objects with 'name', 'x', 'y' arrays).",
+    fn: generate_graph(
+        chart_type: String,
+        title: String,
+        x_label: Option<String>,
+        y_label: Option<String>,
+        output_path: String,
+        series: Vec<SeriesData>,
+        @ctx
+    )
+}
+
+pub fn generate_graph(
     chart_type: String,
     title: String,
     x_label: Option<String>,
@@ -116,7 +126,7 @@ pub async fn generate_graph(
             )));
         }
 
-        let color = *colors[i % colors.len()];
+        let color = *colors.get(i % colors.len()).copied().unwrap_or(&RED);
         let data_points: Vec<(f64, f64)> = s.x.iter().copied().zip(s.y.iter().copied()).collect();
 
         if chart_type.to_lowercase() == "scatter" {

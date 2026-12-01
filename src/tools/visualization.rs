@@ -1,6 +1,6 @@
 use crate::tools::{AgentTool, ToolContext};
 use miette::Result;
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use plotters::prelude::*;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -40,20 +40,7 @@ impl AgentTool for GenerateGraphTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GenerateGraphArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GenerateGraphArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -136,7 +123,7 @@ impl AgentTool for GenerateGraphTool {
                 ));
             }
 
-            let color = *colors[i % colors.len()];
+            let color = *colors.get(i % colors.len()).copied().unwrap_or(&RED);
             let data_points: Vec<(f64, f64)> = series
                 .x
                 .iter()

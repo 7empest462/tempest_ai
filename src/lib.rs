@@ -8,6 +8,8 @@ pub mod daemon;
 pub mod effects;
 pub mod error;
 pub mod error_classifier;
+pub mod game_master;
+pub use game_master::{game_master_director, moral_dilemmas, social_memory};
 pub mod hardware;
 pub mod inference;
 pub mod mcp;
@@ -60,7 +62,6 @@ pub struct OllamaRemoteConfig {
     pub api_key: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct AppConfig {
     pub ollama_remote: Option<OllamaRemoteConfig>,

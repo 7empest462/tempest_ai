@@ -1,4 +1,5 @@
 use kalosm::language::*;
+use std::io::Write;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -13,6 +14,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
-    println!("Model loaded successfully!");
+    let _ = writeln!(std::io::stdout(), "Model loaded successfully!");
     Ok(())
 }

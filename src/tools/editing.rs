@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,20 +30,7 @@ impl AgentTool for EditFileWithDiffTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<EditFileWithDiffArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<EditFileWithDiffArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -136,20 +123,7 @@ impl AgentTool for MultiEditTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<MultiEditArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<MultiEditArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -240,7 +214,14 @@ pub fn apply_multi_edit(content: &str, edits: &[EditChunk]) -> Result<String, St
             line_range_to_byte_range(content, chunk.start_line, chunk.end_line)?;
 
         // 2. Search for the target text
-        let search_area = &content[start_byte..end_byte];
+        let search_area = content.get(start_byte..end_byte).ok_or_else(|| {
+            format!(
+                "Invalid byte range {}..{} for edit chunk {}",
+                start_byte,
+                end_byte,
+                idx + 1
+            )
+        })?;
         let matches: Vec<_> = search_area.match_indices(&chunk.target).collect();
 
         if matches.is_empty() {
@@ -261,7 +242,9 @@ pub fn apply_multi_edit(content: &str, edits: &[EditChunk]) -> Result<String, St
             ));
         }
 
-        let local_match_idx = matches[0].0;
+        let Some(&(local_match_idx, _)) = matches.first() else {
+            return Err("No match found".to_string());
+        };
         let start = start_byte + local_match_idx;
         let end = start + chunk.target.len();
 
@@ -276,16 +259,18 @@ pub fn apply_multi_edit(content: &str, edits: &[EditChunk]) -> Result<String, St
     // 3. Detect overlaps
     resolved_edits.sort_by_key(|e| e.start);
 
-    for i in 0..resolved_edits.len().saturating_sub(1) {
-        if resolved_edits[i].end > resolved_edits[i + 1].start {
+    for pair in resolved_edits.windows(2) {
+        if let [first, second] = pair
+            && first.end > second.start
+        {
             return Err(format!(
                 "Overlapping edits detected between edit chunk {} and edit chunk {} (byte ranges {}..{} and {}..{})",
-                resolved_edits[i].chunk_index + 1,
-                resolved_edits[i + 1].chunk_index + 1,
-                resolved_edits[i].start,
-                resolved_edits[i].end,
-                resolved_edits[i + 1].start,
-                resolved_edits[i + 1].end
+                first.chunk_index + 1,
+                second.chunk_index + 1,
+                first.start,
+                first.end,
+                second.start,
+                second.end
             ));
         }
     }
@@ -314,15 +299,16 @@ fn line_range_to_byte_range(
 
     let start_byte = match start_line {
         Some(0) | None => 0,
-        Some(l) => {
-            if l > total_lines {
-                return Err(format!(
+        Some(l) => l
+            .checked_sub(1)
+            .and_then(|idx| line_starts.get(idx))
+            .copied()
+            .ok_or_else(|| {
+                format!(
                     "start_line {} is out of bounds (file has {} lines)",
                     l, total_lines
-                ));
-            }
-            line_starts[l - 1]
-        }
+                )
+            })?,
     };
 
     let end_byte = match end_line {
@@ -337,7 +323,7 @@ fn line_range_to_byte_range(
             if l == total_lines {
                 content.len()
             } else {
-                line_starts[l]
+                line_starts.get(l).copied().unwrap_or(content.len())
             }
         }
     };
@@ -350,4 +336,117 @@ fn line_range_to_byte_range(
     }
 
     Ok((start_byte, end_byte))
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Debug)]
+pub struct ReplaceFileContentArgs {
+    /// Path to the file to edit.
+    #[serde(alias = "TargetFile", alias = "file_path", alias = "target_file")]
+    pub path: String,
+    /// Exact target string to replace in the file.
+    #[serde(alias = "TargetContent", alias = "target")]
+    pub target_content: String,
+    /// New replacement content string.
+    #[serde(alias = "ReplacementContent", alias = "replacement")]
+    pub replacement_content: String,
+    /// Optional 1-indexed start line to restrict search.
+    #[serde(alias = "StartLine")]
+    pub start_line: Option<usize>,
+    /// Optional 1-indexed end line (inclusive) to restrict search.
+    #[serde(alias = "EndLine")]
+    pub end_line: Option<usize>,
+}
+
+pub struct ReplaceFileContentTool;
+
+#[async_trait]
+impl AgentTool for ReplaceFileContentTool {
+    fn name(&self) -> &'static str {
+        "replace_file_content"
+    }
+    fn description(&self) -> &'static str {
+        "MANDATORY TOOL FOR EDITING EXISTING FILES. Replaces a target block of text in an existing file with new content, preserving the rest of the file intact."
+    }
+    fn is_modifying(&self) -> bool {
+        true
+    }
+    fn tool_info(&self) -> ToolInfo {
+        crate::tools::build_tool_info::<ReplaceFileContentArgs>(self)
+    }
+
+    async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
+        let typed_args: ReplaceFileContentArgs =
+            serde_json::from_value(args.clone()).into_diagnostic()?;
+        let path_owned = shellexpand::tilde(&typed_args.path).to_string();
+        let path = std::path::PathBuf::from(&path_owned);
+
+        let old_content = fs::read_to_string(&path).into_diagnostic()?;
+        let edit_chunk = EditChunk {
+            start_line: typed_args.start_line,
+            end_line: typed_args.end_line,
+            target: typed_args.target_content,
+            replacement: typed_args.replacement_content,
+        };
+
+        let new_content = apply_multi_edit(&old_content, &[edit_chunk])
+            .map_err(|e| miette::miette!("Replace content failed: {}", e))?;
+
+        let content_for_write = new_content.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).into_diagnostic()?;
+            }
+            std::fs::write(&path, &content_for_write).into_diagnostic()?;
+            Ok::<(), miette::Report>(())
+        })
+        .await
+        .map_err(|e| miette::miette!("Task join error: {}", e))??;
+
+        if let Some(tx) = context.tx {
+            let _ = tx.try_send(crate::tui::AgentEvent::EditorEdit {
+                path: path_owned.clone(),
+                content: new_content,
+            });
+        }
+
+        Ok(format!(
+            "Successfully replaced target content in {}.",
+            path_owned
+        ))
+    }
+
+    async fn get_approval_preview(&self, args: &Value) -> Option<String> {
+        let typed_args: ReplaceFileContentArgs = serde_json::from_value(args.clone()).ok()?;
+        let path = shellexpand::tilde(&typed_args.path).to_string();
+        let old_content = fs::read_to_string(&path).unwrap_or_default();
+        let edit_chunk = EditChunk {
+            start_line: typed_args.start_line,
+            end_line: typed_args.end_line,
+            target: typed_args.target_content,
+            replacement: typed_args.replacement_content,
+        };
+        match apply_multi_edit(&old_content, &[edit_chunk]) {
+            Ok(new_content) => {
+                let diff = TextDiff::from_lines(old_content.as_str(), &new_content);
+                let mut diff_output = String::new();
+                for change in diff.iter_all_changes() {
+                    let sign = match change.tag() {
+                        ChangeTag::Delete => "- ",
+                        ChangeTag::Insert => "+ ",
+                        ChangeTag::Equal => "  ",
+                    };
+                    diff_output.push_str(sign);
+                    diff_output.push_str(change.value());
+                }
+                Some(format!(
+                    "🔄 Proposed content replacement for {}:\n\n{}",
+                    path, diff_output
+                ))
+            }
+            Err(e) => Some(format!(
+                "⚠️ Proposed content replacement for {} (Error: {})",
+                path, e
+            )),
+        }
+    }
 }

@@ -10,16 +10,19 @@ use skg_context_engine::{Context, Rule};
 
 pub struct ContextLimit(pub usize);
 
-static TOKENIZER: OnceLock<&'static tiktoken::CoreBpe> = OnceLock::new();
+static TOKENIZER: OnceLock<Option<&'static tiktoken::CoreBpe>> = OnceLock::new();
 
 /// Count tokens for a single string using the cached BPE tokenizer.
 pub fn count_tokens(text: &str) -> usize {
     let enc = TOKENIZER.get_or_init(|| {
         tiktoken::get_encoding("qwen2")
             .or_else(|| tiktoken::get_encoding("deepseek_v3"))
-            .unwrap_or_else(|| tiktoken::get_encoding("cl100k_base").unwrap())
+            .or_else(|| tiktoken::get_encoding("cl100k_base"))
     });
-    enc.count(text)
+    match enc {
+        Some(bpe) => bpe.count(text),
+        None => text.len().div_ceil(4),
+    }
 }
 
 /// Counts tokens using tiktoken's real BPE tokenizer (qwen2 encoding).
@@ -94,44 +97,38 @@ pub fn to_chat_messages(messages: &[layer0::context::Message]) -> Vec<ChatMessag
                 layer0::context::Role::Assistant => MessageRole::Assistant,
                 _ => MessageRole::User,
             };
-            let mut content = msg.text_content().to_string();
-            let final_role = if content.starts_with("[TOOL RESULT]: ") {
-                content = content["[TOOL RESULT]: ".len()..].to_string();
-                MessageRole::Tool
-            } else {
-                role
-            };
+            let content = msg.text_content().to_string();
+            let (final_role, mut content) =
+                if let Some(stripped) = content.strip_prefix("[TOOL RESULT]: ") {
+                    (MessageRole::Tool, stripped.to_string())
+                } else {
+                    (role, content)
+                };
 
             let mut tool_calls = Vec::new();
             if let Some(start_idx) = content.find("<tool_calls>\n")
                 && let Some(end_idx) = content.find("\n</tool_calls>\n")
-                && start_idx < end_idx
-            {
-                let json_str = &content[start_idx + "<tool_calls>\n".len()..end_idx];
-                if let Ok(parsed) =
+                && let Some(json_str) = content.get(start_idx + "<tool_calls>\n".len()..end_idx)
+                && let Ok(parsed) =
                     serde_json::from_str::<Vec<ollama_rs::generation::tools::ToolCall>>(json_str)
-                {
-                    tool_calls = parsed;
-                    content = format!(
-                        "{}{}",
-                        &content[..start_idx],
-                        &content[end_idx + "\n</tool_calls>\n".len()..]
-                    );
-                }
+            {
+                tool_calls = parsed;
+                let before = content.get(..start_idx).unwrap_or("");
+                let after = content
+                    .get(end_idx + "\n</tool_calls>\n".len()..)
+                    .unwrap_or("");
+                content = format!("{}{}", before, after);
             }
 
             let mut thinking = None;
             if let Some(start_idx) = content.find("<think>\n")
                 && let Some(end_idx) = content.find("\n</think>\n")
-                && start_idx < end_idx
+                && let Some(think_str) = content.get(start_idx + "<think>\n".len()..end_idx)
             {
-                let think_str = &content[start_idx + "<think>\n".len()..end_idx];
                 thinking = Some(think_str.to_string());
-                content = format!(
-                    "{}{}",
-                    &content[..start_idx],
-                    &content[end_idx + "\n</think>\n".len()..]
-                );
+                let before = content.get(..start_idx).unwrap_or("");
+                let after = content.get(end_idx + "\n</think>\n".len()..).unwrap_or("");
+                content = format!("{}{}", before, after);
             }
 
             ChatMessage {
@@ -179,14 +176,18 @@ impl skg_context_engine::ContextOp for RunwayReportOp {
         let current_tokens = estimate_tokens_layer0(&ctx.messages);
         let report = generate_runway_report(current_tokens, limit as u64);
 
-        if !ctx.messages.is_empty() && ctx.messages[0].role == layer0::context::Role::System {
-            let mut content = ctx.messages[0].text_content().to_string();
+        if let Some(system_msg) = ctx
+            .messages
+            .first_mut()
+            .filter(|m| m.role == layer0::context::Role::System)
+        {
+            let mut content = system_msg.text_content().to_string();
             if let Some(pos) = content.find("\n\n[SESSION RUNWAY STATUS]") {
                 content.truncate(pos);
             }
             content.push_str("\n\n");
             content.push_str(&report);
-            ctx.messages[0].content = layer0::content::Content::text(content);
+            system_msg.content = layer0::content::Content::text(content);
         }
         Ok(())
     }
@@ -197,6 +198,191 @@ pub struct VectorCompactionOp {
     pub sub_model: String,
     pub vector_brain: Arc<parking_lot::Mutex<crate::vector_brain::VectorBrain>>,
     pub brain_path: std::path::PathBuf,
+}
+
+fn layer0_role_label(role: &layer0::context::Role) -> &'static str {
+    match role {
+        layer0::context::Role::User => "User",
+        layer0::context::Role::Assistant => "Assistant",
+        layer0::context::Role::System => "System",
+        _ => "Other",
+    }
+}
+
+fn collect_compaction_chunks(target_messages: &[layer0::context::Message]) -> Vec<String> {
+    let mut current_chunk = String::new();
+    let mut chunks_to_embed = Vec::new();
+    for msg in target_messages {
+        current_chunk.push_str(&format!(
+            "{}: {}\n\n",
+            layer0_role_label(&msg.role),
+            msg.text_content()
+        ));
+        if msg.role == layer0::context::Role::Assistant || current_chunk.len() > 1200 {
+            let chunk_text = current_chunk.trim().to_string();
+            if !chunk_text.is_empty() {
+                chunks_to_embed.push(chunk_text);
+            }
+            current_chunk.clear();
+        }
+    }
+    let chunk_text = current_chunk.trim().to_string();
+    if !chunk_text.is_empty() {
+        chunks_to_embed.push(chunk_text);
+    }
+    chunks_to_embed
+}
+
+async fn index_compaction_chunks(
+    backend: &Backend,
+    vector_brain: &Arc<parking_lot::Mutex<crate::vector_brain::VectorBrain>>,
+    brain_path: &std::path::Path,
+    target_messages: &[layer0::context::Message],
+) {
+    for chunk in collect_compaction_chunks(target_messages) {
+        if let Ok(embedding) = backend.generate_embeddings(&chunk).await {
+            let mut brain = vector_brain.lock();
+            brain.add_entry(
+                chunk,
+                embedding,
+                "context_compaction".to_string(),
+                std::collections::HashMap::new(),
+            );
+        }
+    }
+
+    let brain = vector_brain.lock();
+    let _ = brain.save_to_disk(brain_path);
+}
+
+fn build_compaction_summary_prompt(
+    target_messages: &[layer0::context::Message],
+    pressure_pct: f64,
+    ratio: &str,
+    intensity: &str,
+) -> String {
+    let mut summary_context = String::new();
+    for msg in target_messages {
+        summary_context.push_str(&format!(
+            "{}: {}\n\n",
+            layer0_role_label(&msg.role),
+            msg.text_content()
+        ));
+    }
+
+    format!(
+        "### TASK: CONTEXT DENSITY COMPACTION (Pressure: {:.1}%)\n\
+        You are a high-speed context compressor. Summarize the following session history.\n\n\
+        ### DENSITY TARGET: {}\n\
+        {}\n\n\
+        ### RULES:\n\
+        1. OUTPUT DENSITY: Achieve the target ratio above.\n\
+        2. TECHNICAL PRESERVATION: Retain all tool calls, file paths, PIDs, and error codes.\n\
+        3. NO LOGORRHEA: Do NOT use phrases like 'The user and assistant discussed...'.\n\
+        4. NO VERBATIM: Do not repeat long blocks of text.\n\
+        5. NO PREAMBLE: Start immediately with the summary.\n\
+        \n### CONVERSATION STREAM:\n{}",
+        pressure_pct, ratio, intensity, summary_context
+    )
+}
+
+async fn request_compaction_summary(
+    backend: &Backend,
+    sub_model: &str,
+    summary_prompt: String,
+) -> Option<String> {
+    match backend {
+        Backend::Ollama(ollama, _) => {
+            let options = ModelOptions::default()
+                .temperature(0.01)
+                .top_p(0.9)
+                .repeat_penalty(1.1)
+                .num_ctx(4096);
+            let mut coordinator = ollama_rs::coordinator::Coordinator::new(
+                ollama.clone(),
+                sub_model.to_string(),
+                vec![],
+            )
+            .options(options)
+            .think(ollama_rs::generation::parameters::ThinkType::Low);
+
+            let chat_fut =
+                coordinator.chat(vec![ChatMessage::new(MessageRole::User, summary_prompt)]);
+            match tokio::time::timeout(tokio::time::Duration::from_secs(30), chat_fut).await {
+                Ok(Ok(response)) => {
+                    let mut text = response.message.content;
+                    if let Some(thinking) = response.message.thinking
+                        && !thinking.is_empty()
+                    {
+                        text = format!("<think>\n{}\n</think>\n{}", thinking, text);
+                    }
+                    Some(text)
+                }
+                _ => None,
+            }
+        }
+        _ => {
+            let sampling = SamplingConfig {
+                temperature: 0.01,
+                top_p: 0.9,
+                repeat_penalty: 1.1,
+                context_size: 4096,
+            };
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let event_tx = Arc::new(parking_lot::Mutex::new(None));
+            let cloned_backend = backend.clone();
+            let chat_fut = cloned_backend.stream_chat(crate::inference::ChatRequest {
+                model: sub_model.to_string(),
+                history: vec![ChatMessage::new(MessageRole::User, summary_prompt)],
+                sampling,
+                event_tx,
+                stop,
+                system_prompt: "".to_string(),
+                on_tool_call: None,
+                tool_registry: None,
+            });
+            match tokio::time::timeout(tokio::time::Duration::from_secs(30), chat_fut).await {
+                Ok(Ok(response)) => Some(response.content),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn apply_salience_fallback_compaction(
+    ctx: &mut skg_context_engine::Context,
+    target_messages: &[layer0::context::Message],
+    compaction_target_range: std::ops::Range<usize>,
+    head_size: usize,
+    threshold: usize,
+) {
+    let total_used = estimate_tokens_layer0(&ctx.messages);
+    let target_used = estimate_tokens_layer0(target_messages);
+    let reserved_tokens = total_used.saturating_sub(target_used);
+    let remaining_budget = if threshold > reserved_tokens {
+        threshold - reserved_tokens
+    } else {
+        1000
+    };
+
+    let config = skg_context::SaliencePackingConfig {
+        token_budget: remaining_budget,
+        lambda: 0.7,
+        default_salience: 0.5,
+        reorder_for_recall: true,
+        chars_per_token: 4,
+    };
+
+    let mut compactor = skg_context::salience_packing_compactor(config);
+    let compacted_target = compactor(target_messages);
+    ctx.messages
+        .splice(compaction_target_range, compacted_target);
+
+    let panic_message = layer0::context::Message::new(
+        layer0::context::Role::System,
+        layer0::content::Content::text("⚠️ [CRITICAL OVERLOAD]: Summarization model error or timeout (30s). Old history mathematically compacted using salience packing to restore stability.".to_string()),
+    );
+    ctx.messages.insert(head_size, panic_message);
 }
 
 #[async_trait::async_trait]
@@ -221,12 +407,11 @@ impl skg_context_engine::ContextOp for VectorCompactionOp {
         };
         let threshold = ((limit as f64 * 0.85) as usize).min(focal_cap);
 
-        if current_tokens <= threshold {
+        if current_tokens <= threshold || ctx.messages.len() <= 6 {
             return Ok(());
         }
 
         let pressure_pct = (current_tokens as f64 / limit as f64 * 100.0).min(100.0);
-
         let (ratio, intensity) = if pressure_pct > 90.0 {
             (
                 "10x",
@@ -239,149 +424,28 @@ impl skg_context_engine::ContextOp for VectorCompactionOp {
             )
         };
 
-        if ctx.messages.len() <= 6 {
-            return Ok(());
-        }
-
-        // Zone Protection:
-        // Index 0: System Prompt + Schema (PROTECTED)
-        // Index 1 & 2: Original user prompts (PROTECTED)
-        // Last 6 messages: Active working context (PROTECTED)
+        // Zone Protection: Indices 0..3 and last 6 messages remain untouched.
         let head_size = 3.min(ctx.messages.len() - 1);
         let tail_size = 6.min(ctx.messages.len() - head_size - 1);
-
         let compaction_target_range = head_size..(ctx.messages.len() - tail_size);
-        let target_messages: Vec<layer0::context::Message> =
-            ctx.messages[compaction_target_range.clone()].to_vec();
+        let target_messages: Vec<layer0::context::Message> = ctx
+            .messages
+            .get(compaction_target_range.clone())
+            .unwrap_or(&[])
+            .to_vec();
 
-        // 🧠 SEMANTIC VECTOR INDEXING
-        {
-            let mut current_chunk = String::new();
-            let mut chunks_to_embed = Vec::new();
-            for msg in &target_messages {
-                let role = match msg.role {
-                    layer0::context::Role::User => "User",
-                    layer0::context::Role::Assistant => "Assistant",
-                    layer0::context::Role::System => "System",
-                    _ => "Other",
-                };
-                current_chunk.push_str(&format!("{}: {}\n\n", role, msg.text_content()));
+        index_compaction_chunks(
+            &self.backend,
+            &self.vector_brain,
+            &self.brain_path,
+            &target_messages,
+        )
+        .await;
 
-                if msg.role == layer0::context::Role::Assistant || current_chunk.len() > 1200 {
-                    let chunk_text = current_chunk.trim().to_string();
-                    if !chunk_text.is_empty() {
-                        chunks_to_embed.push(chunk_text);
-                    }
-                    current_chunk.clear();
-                }
-            }
+        let summary_prompt =
+            build_compaction_summary_prompt(&target_messages, pressure_pct, ratio, intensity);
 
-            let chunk_text = current_chunk.trim().to_string();
-            if !chunk_text.is_empty() {
-                chunks_to_embed.push(chunk_text);
-            }
-
-            for chunk in chunks_to_embed {
-                if let Ok(embedding) = self.backend.generate_embeddings(&chunk).await {
-                    let mut brain = self.vector_brain.lock();
-                    brain.add_entry(
-                        chunk,
-                        embedding,
-                        "context_compaction".to_string(),
-                        std::collections::HashMap::new(),
-                    );
-                }
-            }
-
-            let brain = self.vector_brain.lock();
-            let _ = brain.save_to_disk(&self.brain_path);
-        }
-
-        // Construct summarization prompt
-        let mut summary_context = String::new();
-        for msg in &target_messages {
-            let role = match msg.role {
-                layer0::context::Role::User => "User",
-                layer0::context::Role::Assistant => "Assistant",
-                layer0::context::Role::System => "System",
-                _ => "Other",
-            };
-            summary_context.push_str(&format!("{}: {}\n\n", role, msg.text_content()));
-        }
-
-        let summary_prompt = format!(
-            "### TASK: CONTEXT DENSITY COMPACTION (Pressure: {:.1}%)\n\
-            You are a high-speed context compressor. Summarize the following session history.\n\n\
-            ### DENSITY TARGET: {}\n\
-            {}\n\n\
-            ### RULES:\n\
-            1. OUTPUT DENSITY: Achieve the target ratio above.\n\
-            2. TECHNICAL PRESERVATION: Retain all tool calls, file paths, PIDs, and error codes.\n\
-            3. NO LOGORRHEA: Do NOT use phrases like 'The user and assistant discussed...'.\n\
-            4. NO VERBATIM: Do not repeat long blocks of text.\n\
-            5. NO PREAMBLE: Start immediately with the summary.\n\
-            \n### CONVERSATION STREAM:\n{}",
-            pressure_pct, ratio, intensity, summary_context
-        );
-
-        let summary_text = match &self.backend {
-            Backend::Ollama(ollama, _) => {
-                let options = ModelOptions::default()
-                    .temperature(0.01)
-                    .top_p(0.9)
-                    .repeat_penalty(1.1)
-                    .num_ctx(4096);
-                let mut coordinator = ollama_rs::coordinator::Coordinator::new(
-                    ollama.clone(),
-                    self.sub_model.to_string(),
-                    vec![],
-                )
-                .options(options)
-                .think(ollama_rs::generation::parameters::ThinkType::Low);
-
-                let chat_fut =
-                    coordinator.chat(vec![ChatMessage::new(MessageRole::User, summary_prompt)]);
-                match tokio::time::timeout(tokio::time::Duration::from_secs(30), chat_fut).await {
-                    Ok(Ok(response)) => {
-                        let mut text = response.message.content;
-                        if let Some(thinking) = response.message.thinking
-                            && !thinking.is_empty()
-                        {
-                            text = format!("<think>\n{}\n</think>\n{}", thinking, text);
-                        }
-                        Some(text)
-                    }
-                    _ => None,
-                }
-            }
-            _ => {
-                let sampling = SamplingConfig {
-                    temperature: 0.01,
-                    top_p: 0.9,
-                    repeat_penalty: 1.1,
-                    context_size: 4096,
-                };
-                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let event_tx = Arc::new(parking_lot::Mutex::new(None));
-                let cloned_backend = self.backend.clone();
-                let chat_fut = cloned_backend.stream_chat(crate::inference::ChatRequest {
-                    model: self.sub_model.to_string(),
-                    history: vec![ChatMessage::new(MessageRole::User, summary_prompt)],
-                    sampling,
-                    event_tx,
-                    stop,
-                    system_prompt: "".to_string(),
-                    on_tool_call: None,
-                    tool_registry: None,
-                });
-                match tokio::time::timeout(tokio::time::Duration::from_secs(30), chat_fut).await {
-                    Ok(Ok(response)) => Some(response.content),
-                    _ => None,
-                }
-            }
-        };
-
-        match summary_text {
+        match request_compaction_summary(&self.backend, &self.sub_model, summary_prompt).await {
             Some(summary_text) => {
                 let summary_message = layer0::context::Message::new(
                     layer0::context::Role::System,
@@ -393,37 +457,13 @@ impl skg_context_engine::ContextOp for VectorCompactionOp {
                 ctx.messages
                     .splice(compaction_target_range, std::iter::once(summary_message));
             }
-            None => {
-                // Determine target range budget:
-                let total_used = estimate_tokens_layer0(&ctx.messages);
-                let target_used = estimate_tokens_layer0(&target_messages);
-                let reserved_tokens = total_used.saturating_sub(target_used);
-                let remaining_budget = if threshold > reserved_tokens {
-                    threshold - reserved_tokens
-                } else {
-                    1000 // absolute minimum safety buffer
-                };
-
-                let config = skg_context::SaliencePackingConfig {
-                    token_budget: remaining_budget,
-                    lambda: 0.7,
-                    default_salience: 0.5,
-                    reorder_for_recall: true, // "lost in the middle" reordering
-                    chars_per_token: 4,
-                };
-
-                let mut compactor = skg_context::salience_packing_compactor(config);
-                let compacted_target = compactor(&target_messages);
-
-                ctx.messages
-                    .splice(compaction_target_range, compacted_target);
-
-                let panic_message = layer0::context::Message::new(
-                    layer0::context::Role::System,
-                    layer0::content::Content::text("⚠️ [CRITICAL OVERLOAD]: Summarization model error or timeout (30s). Old history mathematically compacted using salience packing to restore stability.".to_string()),
-                );
-                ctx.messages.insert(head_size, panic_message);
-            }
+            None => apply_salience_fallback_compaction(
+                ctx,
+                &target_messages,
+                compaction_target_range,
+                head_size,
+                threshold,
+            ),
         }
 
         Ok(())

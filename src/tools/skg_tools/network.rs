@@ -3,7 +3,6 @@
 // ==========================================
 
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use std::process::Command;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -16,11 +15,19 @@ pub enum NetworkAction {
 
 // ── network_check ─────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "network_check",
-    description = "Performs low-level ICMP and socket diagnostics. DO NOT USE THIS to verify general internet access. Use ONLY for targeted sysadmin debugging."
-)]
-pub async fn network_check(
+skg_sync_tool! {
+    struct: NetworkCheckTool,
+    name: "network_check",
+    description: "Performs low-level ICMP and socket diagnostics. DO NOT USE THIS to verify general internet access. Use ONLY for targeted sysadmin debugging.",
+    fn: network_check(
+        action: NetworkAction,
+        host: String,
+        port: Option<u16>,
+        @ctx
+    )
+}
+
+pub fn network_check(
     action: NetworkAction,
     host: String,
     port: Option<u16>,

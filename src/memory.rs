@@ -77,7 +77,7 @@ impl MemoryStore {
             let _ = conn.execute("ALTER TABLE memories ADD COLUMN tags TEXT", []);
         }
 
-        let derived_key = derive_key(&passphrase);
+        let derived_key = derive_key(&passphrase)?;
         Ok(MemoryStore {
             conn,
             passphrase,

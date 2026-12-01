@@ -1,5 +1,6 @@
 use miette::Result;
 use serde_json::Value;
+use std::io::Write;
 use std::sync::Arc;
 use tempest_ai::tool_rag::{ALWAYS_ON_TOOLS, ToolVectorIndex, categorize_tool, cosine_similarity};
 
@@ -46,114 +47,138 @@ impl skg_tool::ToolDyn for MockTool {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    println!("🧪 [TEST]: Starting Tool RAG & Vector similarity verification tests...");
+    let mut out = std::io::stdout();
+    let _ = writeln!(
+        out,
+        "🧪 [TEST]: Starting Tool RAG & Vector similarity verification tests..."
+    );
 
-    // 1. Verify ALWAYS_ON_TOOLS List Integrity
-    println!("🔍 Testing ALWAYS_ON_TOOLS integrity...");
-    assert!(ALWAYS_ON_TOOLS.contains(&"read_file"));
-    assert!(ALWAYS_ON_TOOLS.contains(&"write_file"));
-    assert!(ALWAYS_ON_TOOLS.contains(&"run_command"));
-    assert!(ALWAYS_ON_TOOLS.contains(&"ask_user"));
-    assert!(ALWAYS_ON_TOOLS.contains(&"query_schema"));
-    println!("✅ ALWAYS_ON_TOOLS integrity passed!");
+    verify_always_on_tools(&mut out)?;
+    verify_cosine_similarity(&mut out)?;
+    verify_tool_categorization(&mut out)?;
+    verify_fallback_index_and_resolve(&mut out).await?;
 
-    // 2. Verify Cosine Similarity Mathematics
-    println!("📐 Testing cosine similarity logic...");
+    let _ = writeln!(
+        out,
+        "🎉 [TEST SUCCESS]: All Tool RAG integration tests passed!"
+    );
+    Ok(())
+}
 
-    // Identical vectors -> similarity of 1.0
+fn verify_always_on_tools(out: &mut impl Write) -> Result<()> {
+    let _ = writeln!(out, "🔍 Testing ALWAYS_ON_TOOLS integrity...");
+    for tool in [
+        "read_file",
+        "write_file",
+        "run_command",
+        "ask_user",
+        "query_schema",
+    ] {
+        if !ALWAYS_ON_TOOLS.contains(&tool) {
+            return Err(miette::miette!(
+                "ALWAYS_ON_TOOLS missing required tool '{}'",
+                tool
+            ));
+        }
+    }
+    let _ = writeln!(out, "✅ ALWAYS_ON_TOOLS integrity passed!");
+    Ok(())
+}
+
+fn verify_cosine_similarity(out: &mut impl Write) -> Result<()> {
+    let _ = writeln!(out, "📐 Testing cosine similarity logic...");
     let v1 = vec![1.0, 0.0, 0.0];
-    let sim_ident = cosine_similarity(&v1, &v1);
-    assert!(
-        (sim_ident - 1.0).abs() < 1e-5,
-        "Identical vectors similarity should be 1.0, got {}",
-        sim_ident
-    );
-
-    // Orthogonal vectors -> similarity of 0.0
     let v2 = vec![0.0, 1.0, 0.0];
-    let sim_ortho = cosine_similarity(&v1, &v2);
-    assert!(
-        sim_ortho.abs() < 1e-5,
-        "Orthogonal vectors similarity should be 0.0, got {}",
-        sim_ortho
-    );
-
-    // Opposite vectors -> similarity of -1.0
     let v3 = vec![-1.0, 0.0, 0.0];
-    let sim_opp = cosine_similarity(&v1, &v3);
-    assert!(
-        (sim_opp - (-1.0)).abs() < 1e-5,
-        "Opposite vectors similarity should be -1.0, got {}",
-        sim_opp
-    );
-
-    // Non-trivial vectors
     let v4 = vec![1.0, 2.0, 3.0];
     let v5 = vec![4.0, 5.0, 6.0];
-    let sim_val = cosine_similarity(&v4, &v5);
-    // dot = 4 + 10 + 18 = 32
-    // norm4 = sqrt(1 + 4 + 9) = sqrt(14) ≈ 3.741657
-    // norm5 = sqrt(16 + 25 + 36) = sqrt(77) ≈ 8.774964
-    // sim = 32 / (3.741657 * 8.774964) ≈ 32 / 32.83291 ≈ 0.97463
-    assert!(
-        (sim_val - 0.9746318).abs() < 1e-5,
-        "Math similarity check failed, got {}",
-        sim_val
-    );
+    for (label, sim, expected) in [
+        ("Identical", cosine_similarity(&v1, &v1), 1.0),
+        ("Orthogonal", cosine_similarity(&v1, &v2), 0.0),
+        ("Opposite", cosine_similarity(&v1, &v3), -1.0),
+        // dot = 4+10+18 = 32; norm4 = sqrt(14), norm5 = sqrt(77) => 32 / sqrt(1078) ≈ 0.9746318
+        ("Non-trivial", cosine_similarity(&v4, &v5), 0.9746318),
+    ] {
+        if (sim - expected).abs() >= 1e-5 {
+            return Err(miette::miette!(
+                "{} vectors similarity should be {}, got {}",
+                label,
+                expected,
+                sim
+            ));
+        }
+    }
 
-    // Error/edge cases
-    assert_eq!(cosine_similarity(&[], &[]), 0.0);
-    assert_eq!(cosine_similarity(&[1.0], &[]), 0.0);
-    assert_eq!(cosine_similarity(&[1.0], &[1.0, 2.0]), 0.0);
-    println!("✅ Cosine similarity checks passed!");
+    for (lhs, rhs) in [
+        (&[][..], &[][..]),
+        (&[1.0][..], &[][..]),
+        (&[1.0][..], &[1.0, 2.0][..]),
+    ] {
+        let sim_edge = cosine_similarity(lhs, rhs);
+        if sim_edge.abs() >= f32::EPSILON {
+            return Err(miette::miette!(
+                "Edge-case cosine similarity should be 0.0, got {}",
+                sim_edge
+            ));
+        }
+    }
+    let _ = writeln!(out, "✅ Cosine similarity checks passed!");
+    Ok(())
+}
 
-    // 3. Verify Tool Categorization logic
-    println!("🏷️ Testing tool categorization patterns...");
-    assert_eq!(categorize_tool("git_status"), "git");
-    assert_eq!(categorize_tool("git_action"), "git");
-    assert_eq!(categorize_tool("read_file"), "filesystem");
-    assert_eq!(categorize_tool("write_file"), "filesystem");
-    assert_eq!(categorize_tool("search_web"), "web");
-    assert_eq!(categorize_tool("run_command"), "execution");
-    assert_eq!(categorize_tool("cargo_check"), "rust");
-    assert_eq!(categorize_tool("skg_demo"), "skelegent");
-    assert_eq!(categorize_tool("query_schema"), "general");
-    println!("✅ Tool categorization checks passed!");
+fn verify_tool_categorization(out: &mut impl Write) -> Result<()> {
+    let _ = writeln!(out, "🏷️ Testing tool categorization patterns...");
+    for (tool, expected) in [
+        ("git_status", "git"),
+        ("git_action", "git"),
+        ("read_file", "filesystem"),
+        ("write_file", "filesystem"),
+        ("search_web", "web"),
+        ("run_command", "execution"),
+        ("cargo_check", "rust"),
+        ("skg_demo", "skelegent"),
+        ("query_schema", "general"),
+    ] {
+        let actual = categorize_tool(tool);
+        if actual != expected {
+            return Err(miette::miette!(
+                "categorize_tool({:?}) expected {:?}, got {:?}",
+                tool,
+                expected,
+                actual
+            ));
+        }
+    }
+    let _ = writeln!(out, "✅ Tool categorization checks passed!");
+    Ok(())
+}
 
-    // 4. Verify Fallback Index Build Behavior
-    println!("🛡️ Testing ToolVectorIndex fallback initialization...");
-    let mock_tools: Vec<Arc<dyn skg_tool::ToolDyn>> = vec![
-        Arc::new(MockTool {
-            name: "read_file",
-            desc: "Read file contents",
-        }),
-        Arc::new(MockTool {
-            name: "write_file",
-            desc: "Write file contents",
-        }),
-        Arc::new(MockTool {
-            name: "git_status",
-            desc: "Show git status",
-        }),
-        Arc::new(MockTool {
-            name: "search_web",
-            desc: "Search the web",
-        }),
-    ];
+async fn verify_fallback_index_and_resolve(out: &mut impl Write) -> Result<()> {
+    let _ = writeln!(out, "🛡️ Testing ToolVectorIndex fallback initialization...");
+    let mock_tools: Vec<Arc<dyn skg_tool::ToolDyn>> = [
+        ("read_file", "Read file contents"),
+        ("write_file", "Write file contents"),
+        ("git_status", "Show git status"),
+        ("search_web", "Search the web"),
+    ]
+    .into_iter()
+    .map(|(name, desc)| Arc::new(MockTool { name, desc }) as Arc<dyn skg_tool::ToolDyn>)
+    .collect();
 
     let index = ToolVectorIndex::build_fallback(&mock_tools);
-    assert_eq!(
-        index.len(),
-        0,
-        "Fallback index should have 0 embedded entries"
-    );
-    assert_eq!(
-        index.all_tools().len(),
-        4,
-        "Should retain all 4 tools in all_tools metadata"
-    );
+    if !index.is_empty() {
+        return Err(miette::miette!(
+            "Fallback index should have 0 embedded entries, got {}",
+            index.len()
+        ));
+    }
+    if index.all_tools().len() != 4 {
+        return Err(miette::miette!(
+            "Should retain all 4 tools in all_tools metadata, got {}",
+            index.all_tools().len()
+        ));
+    }
 
-    // Verify resolve behavior (can be Ok if Ollama is online, or Err if offline/unavailable)
     let offline_backend = tempest_ai::inference::Backend::Ollama(
         ollama_rs::Ollama::default(),
         "mxbai-embed-large".to_string(),
@@ -163,24 +188,26 @@ async fn main() -> Result<()> {
         .await;
     match resolve_res {
         Ok((selected_tools, _log)) => {
-            println!(
+            let _ = writeln!(
+                out,
                 "ℹ️ Ollama is online/reachable. Resolved {} tools.",
                 selected_tools.len()
             );
-            assert!(
-                !selected_tools.is_empty(),
-                "Resolved tools list should not be empty"
-            );
+            if selected_tools.is_empty() {
+                return Err(miette::miette!("Resolved tools list should not be empty"));
+            }
         }
         Err(e) => {
-            println!(
+            let _ = writeln!(
+                out,
                 "ℹ️ Ollama is offline/unavailable (expected on clean environments): {}",
                 e
             );
         }
     }
-    println!("✅ ToolVectorIndex fallback initialization & resolution checks passed!");
-
-    println!("🎉 [TEST SUCCESS]: All Tool RAG integration tests passed!");
+    let _ = writeln!(
+        out,
+        "✅ ToolVectorIndex fallback initialization & resolution checks passed!"
+    );
     Ok(())
 }

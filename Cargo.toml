@@ -7,11 +7,16 @@ rust-version = "1.95"
 license = "BSL-1.0"
 authors = ["7empest462"]
 
+[lib]
+name = "tempest_ai"
+path = "src/lib.rs"
+bench = false
+
 [dependencies]
 tempest-monitor = { version = "0.4.9", default-features = false }
 tokio = { version = "1.52.3", features = ["full", "tracing"] }
 console-subscriber = { version = "0.5.0", optional = true }
-ollama-rs = { version = "0.3.5", features = ["stream", "macros", "tool-implementations"] }
+ollama-rs = { version = "0.3.6", features = ["stream", "macros", "tool-implementations"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 portable-pty = "0.9.0"
@@ -45,8 +50,8 @@ syntect = "5.3"
 regex = "1.12.3"
 aes-gcm = "0.10"
 argon2 = "0.5"
+rustpython-parser = "0.3.0"
 zeroize = { version = "1.8", features = ["derive"] }
-tokio-util = { version = "0.7.18", features = ["codec"] }
 futures = "0.3.32"
 arboard = "3.6.1"
 plotters = "0.3.7"
@@ -62,9 +67,9 @@ schemars = "1.2.1"
 miette = { version = "7.6", features = ["fancy"] }
 parking_lot = "0.12.5"
 dashmap = "6.2.1"
+rustc-hash = "2.1"
 tool-parser = "1.3.1"
 llm-extract = "0.1.0"
-llm-extract-derive = "0.1.0"
 metrics = "0.24"
 metrics-exporter-prometheus = "0.18.3"
 evalexpr = "13.1.0"
@@ -84,34 +89,6 @@ skg-tool = { version = "0.4.1", features = ["macros"] }
 layer0 = "0.4.1"
 skg-state-memory = "0.4.1"
 skg-context = "0.4.1"
-web-sys = { version = "0.3.102", features = [
-  "Blob",
-  "Clipboard",
-  "ClipboardEvent",
-  "ClipboardItem",
-  "CompositionEvent",
-  "Document",
-  "DataTransfer",
-  "Event",
-  "HtmlCanvasElement",
-  "HtmlInputElement",
-  "InputEvent",
-  "Navigator",
-  "MediaQueryList",
-  "Window",
-  "Notification",
-  "NotificationPermission",
-] }
-wgpu = { version = "29.0.1", default-features = false, features = [
-  "dx12",
-  "gles",
-  "metal",
-  "parking_lot",
-  "std",
-  "webgpu",
-  "vulkan",
-  "wgsl",
-] }
 ratatui-textarea = "0.9.2"
 axum = { version = "0.8.9", features = ["ws"] }
 tower-http = { version = "0.7.0", features = ["fs", "cors"] }
@@ -134,16 +111,11 @@ ts-rs = { version = "12.0.1", features = ["chrono", "uuid"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mistralrs = { version = "0.8.1", features = ["metal", "accelerate"] }
-candle-core = { version = "0.10.2" }
 
-[build-dependencies]
-chrono = "0.4"
 [dev-dependencies]
-tokio-console = "0.1.10"
 criterion = { version = "0.8.2", features = ["html_reports", "async_tokio"] }
-pprof = { version = "0.15", features = ["flamegraph", "criterion"] }
+pprof = { version = "0.15", features = ["flamegraph"] }
 tempfile = "3.27.0"
-tokio-test = "0.4.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nvml-wrapper = "0.12.1"
@@ -153,20 +125,112 @@ procfs = "0.18.0"
 nix = { version = "0.31", features = ["user"] }
 
 [[bin]]
-name = "test_regex"
-path = "src/bin/test_regex.rs"
+name = "tempest_ai"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "inspect_gemini"
+path = "src/bin/inspect_gemini.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_api"
+path = "src/bin/test_api.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_brace_counting"
+path = "src/bin/test_brace_counting.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_brace_counting_full"
+path = "src/bin/test_brace_counting_full.rs"
+test = false
+bench = false
 
 [[bin]]
 name = "test_context_compaction"
 path = "src/bin/test_context_compaction.rs"
-
-[[bin]]
-name = "test_tool_rag"
-path = "src/bin/test_tool_rag.rs"
+test = false
+bench = false
 
 [[bin]]
 name = "test_coordinator_agent"
 path = "src/bin/test_coordinator_agent.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_grep"
+path = "src/bin/test_grep.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_idx"
+path = "src/bin/test_idx.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_json_parse"
+path = "src/bin/test_json_parse.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_json_serde"
+path = "src/bin/test_json_serde.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_kalosm"
+path = "src/bin/test_kalosm.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_parse"
+path = "src/bin/test_parse.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_regex"
+path = "src/bin/test_regex.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_repair"
+path = "src/bin/test_repair.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_stream"
+path = "src/bin/test_stream.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_threat_scanner"
+path = "src/bin/test_threat_scanner.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "test_tool_rag"
+path = "src/bin/test_tool_rag.rs"
+test = false
+bench = false
 
 [features]
 console = ["dep:console-subscriber"]
@@ -182,15 +246,22 @@ codegen-units = 1
 panic = "unwind"
 debug-assertions = false
 debug = false
-overflow-checks = false
+overflow-checks = true
 rpath = false
 
 [profile.dev]
-opt-level = 1                  # Light optimization (good balance)
-debug = true                   # Full debug info
+opt-level = 0                  # Avoid heavy LLVM optimization memory in dev/test
+debug = "line-tables-only"     # Backtrace file:line info without multi-GB DWARF bloat
 split-debuginfo = "unpacked"   # Better debugging on macOS
 overflow-checks = true         # Catch bugs during development
 incremental = true             # Faster incremental compile
 
+[profile.dev.package."*"]
+opt-level = 1                  # Keep dependency code fast in dev/test
+debug = false                  # Omit heavy DWARF debug tables from dependencies
+
 [profile.bench]
-debug = true
+debug = "line-tables-only"
+
+[profile.bench.package."*"]
+debug = false

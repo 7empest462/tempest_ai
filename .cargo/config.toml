@@ -1,4 +1,5 @@
 [build]
+jobs = 2
 rustflags = ["--cfg", "tokio_unstable"]
 
 [env]

@@ -54,6 +54,89 @@ export interface FileItem {
   is_dir: boolean;
 }
 
+export interface SocialNpc {
+  id: string;
+  name: string;
+  role: string;
+  species: string;
+  faction: string;
+  location: string;
+  personality_traits: string[];
+  trust_toward_player: number;
+  relationships: Record<string, number>;
+  memories: Array<{
+    id: string;
+    timestamp: string;
+    event_type: string;
+    description: string;
+    impact_on_trust: number;
+    involves_player: boolean;
+    is_gossip: boolean;
+    origin_npc?: string;
+  }>;
+  known_gossip: string[];
+}
+
+export interface FactionReputation {
+  faction: string;
+  trust_score: number;
+  notable_events: string[];
+}
+
+export interface StoryStage {
+  stage_index: number;
+  title: string;
+  objective: string;
+  target_location: string;
+  assigned_npc: string;
+  required_item?: string;
+  required_count: number;
+  current_progress: number;
+  is_completed: boolean;
+  moral_choice?: {
+    prompt: string;
+    option_a: {
+      id: string;
+      label: string;
+      consequence_desc: string;
+      favored_faction: string;
+      opposed_faction: string;
+      trust_reward: number;
+      trust_penalty: number;
+    };
+    option_b: {
+      id: string;
+      label: string;
+      consequence_desc: string;
+      favored_faction: string;
+      opposed_faction: string;
+      trust_reward: number;
+      trust_penalty: number;
+    };
+    chosen_option?: string;
+  };
+}
+
+export interface DynamicStoryArc {
+  id: string;
+  title: string;
+  synopsis: string;
+  sponsoring_faction: string;
+  target_species: string[];
+  stages: StoryStage[];
+  active_stage: number;
+  is_completed: boolean;
+  reputation_reward: number;
+}
+
+export interface SocialGraphState {
+  npcs: Record<string, SocialNpc>;
+  factions: Record<string, FactionReputation>;
+  active_story_arcs: DynamicStoryArc[];
+  recent_gossip_feed: string[];
+  species_lore: Record<string, string>;
+}
+
 export type BackgroundIntensity = 'subtle' | 'medium' | 'full';
 
 interface MonacoSettings {
@@ -181,9 +264,70 @@ interface TempestState {
   ) => void;
   setContextLimit: (val: number) => void;
 
+  // Game Master Telemetry & Tactical Comm Link
+  gameTelemetry: {
+    position: [number, number, number];
+    health: number;
+    max_health?: number;
+    health_packs?: number;
+    level?: number;
+    xp?: number;
+    skill_points?: number;
+    unlocked_perks?: string[];
+    equipped_weapon?: string;
+    equipped_armor?: string;
+    equipped_axe?: string;
+    has_flight_suit?: boolean;
+    ammo_pistol?: number;
+    ammo_revolver?: number;
+    ammo_rifle?: number;
+    ammo_sniper?: number;
+    is_night: boolean;
+    gravity_boost: number;
+    decay_phase?: string;
+    active_quest: string;
+    quest_progress?: number;
+    is_underground: boolean;
+    is_flying: boolean;
+    tamed_foxes?: number;
+    alien_companions?: string[];
+    active_defenders?: number;
+    custom_crosshair_enabled?: boolean;
+    inventory: Record<string, any>;
+  } | null;
+  gameConnected: boolean;
+  commMessages: {
+    id: string;
+    sender: 'Player' | 'TempestAI' | 'System' | string;
+    text: string;
+    timestamp: string;
+  }[];
+  setGameTelemetry: (telemetry: any) => void;
+  setGameConnected: (val: boolean) => void;
+  addCommMessage: (msg: {
+    id: string;
+    sender: 'Player' | 'TempestAI' | 'System' | string;
+    text: string;
+    timestamp: string;
+  }) => void;
+  clearCommMessages: () => void;
+
+  // Living Alien Society & Dynamic Narrative Store
+  socialGraph: SocialGraphState | null;
+  selectedNpcForDialogue: string | null;
+  lastNpcDialogue: {
+    npc_name: string;
+    greeting: string;
+    disposition: string;
+    trust: number;
+  } | null;
+  setSocialGraph: (graph: SocialGraphState) => void;
+  setSelectedNpcForDialogue: (npc: string | null) => void;
+  setLastNpcDialogue: (dialogue: any) => void;
+
   // Active Tab
-  activeTab: 'files' | 'agent' | 'search' | 'settings';
-  setActiveTab: (tab: 'files' | 'agent' | 'search' | 'settings') => void;
+  activeTab: 'files' | 'agent' | 'search' | 'settings' | 'gamemaster';
+  setActiveTab: (tab: 'files' | 'agent' | 'search' | 'settings' | 'gamemaster') => void;
 
   // View Mode
   chatViewMode: 'classic' | 'timeline';
@@ -204,6 +348,13 @@ interface TempestState {
   setSearching: (val: boolean) => void;
   muteSounds: boolean;
   setMuteSounds: (val: boolean) => void;
+
+  // Studio Modals
+  isModelBuilderOpen: boolean;
+  isBlastRadiusOpen: boolean;
+  targetBlastSymbol: string;
+  setModelBuilderOpen: (val: boolean) => void;
+  setBlastRadiusOpen: (val: boolean, symbol?: string) => void;
 }
 
 export const useStore = create<TempestState>()(
@@ -314,9 +465,9 @@ export const useStore = create<TempestState>()(
       setAskUserRequest: (req) => set({ askUserRequest: req }),
 
       monacoSettings: {
-        fontSize: 13,
+        fontSize: 10,
         fontFamily: '"JetBrains Mono", monospace',
-        minimap: false,
+        minimap: true,
         wordWrap: true,
         lineNumbers: true,
         theme: 'vs-dark',
@@ -324,7 +475,7 @@ export const useStore = create<TempestState>()(
 
       updateMonacoSettings: (newSettings: Partial<MonacoSettings>) =>
         set((state) => ({
-          ...state,                    // Spread the full current state
+          ...state, // Spread the full current state
           monacoSettings: {
             ...state.monacoSettings,
             ...newSettings,
@@ -333,6 +484,17 @@ export const useStore = create<TempestState>()(
       // Memories
       memories: [],
       setMemories: (memories) => set({ memories }),
+
+      // Studio Modals
+      isModelBuilderOpen: false,
+      isBlastRadiusOpen: false,
+      targetBlastSymbol: '',
+      setModelBuilderOpen: (val) => set({ isModelBuilderOpen: val }),
+      setBlastRadiusOpen: (val, symbol) =>
+        set((state) => ({
+          isBlastRadiusOpen: val,
+          targetBlastSymbol: symbol !== undefined ? symbol : state.targetBlastSymbol,
+        })),
 
       // Active Tool Executions
       activeToolExecutions: [],
@@ -423,6 +585,31 @@ export const useStore = create<TempestState>()(
       setContextLimit: (val) => set({ contextLimit: val }),
       setMuteSounds: (val: boolean) => set({ muteSounds: val }),
 
+      gameTelemetry: null,
+      gameConnected: false,
+      commMessages: [
+        {
+          id: 'system-init',
+          sender: 'System',
+          text: '📡 [TACTICAL COMM LINK] Quantum Neural Mesh connected to Tempest Rising.',
+          timestamp: 'ONLINE',
+        },
+      ],
+      setGameTelemetry: (telemetry) => set({ gameTelemetry: telemetry }),
+      setGameConnected: (val) => set({ gameConnected: val }),
+      addCommMessage: (msg) =>
+        set((state) => ({
+          commMessages: [...state.commMessages.slice(-99), msg],
+        })),
+      clearCommMessages: () => set({ commMessages: [] }),
+
+      socialGraph: null,
+      selectedNpcForDialogue: null,
+      lastNpcDialogue: null,
+      setSocialGraph: (graph) => set({ socialGraph: graph }),
+      setSelectedNpcForDialogue: (npc) => set({ selectedNpcForDialogue: npc }),
+      setLastNpcDialogue: (dialogue) => set({ lastNpcDialogue: dialogue }),
+
       activeTab: 'files',
       setActiveTab: (tab) => set({ activeTab: tab }),
 
@@ -459,3 +646,67 @@ export const useStore = create<TempestState>()(
     }
   )
 );
+
+export const sendPrompt = (query: string) => {
+  const text = query.trim();
+  if (!text) return;
+
+  const state = useStore.getState();
+  if (state.isStreaming) return;
+
+  if (!state.isConnected) {
+    state.addMessage({
+      id: Date.now().toString(),
+      role: 'system',
+      content: '❌ [SYSTEM ERROR]: Disconnected from Tempest AI backend. Retrying connection...',
+    });
+    return;
+  }
+
+  state.addMessage({ id: Date.now().toString(), role: 'user', content: text });
+  state.clearActiveToolExecutions();
+  state.setStreaming(true);
+  state.setActiveTab('agent');
+
+  // @ts-ignore
+  if (window.sendNexus) {
+    let editorContext = undefined;
+    const { activeFile } = state;
+    if (activeFile && activeFile.name) {
+      const content = activeFile.content || '';
+      editorContext = `${activeFile.name}\n\nFile Contents:\n\`\`\`${activeFile.ext || 'txt'}\n${content}\n\`\`\``;
+    }
+
+    const calculatedTemp = Math.max(
+      0.01,
+      state.sliderCreativePrecise * 1.0 +
+        state.sliderAggressiveCareful * 0.6 +
+        state.sliderFastThorough * 0.4
+    );
+
+    // @ts-ignore
+    const success = window.sendNexus('Chat', {
+      message: text,
+      editor_context: editorContext,
+      temperature: calculatedTemp,
+      context_limit: state.contextLimit,
+      role: state.activeRole,
+    });
+
+    if (!success) {
+      state.addMessage({
+        id: Date.now().toString(),
+        role: 'system',
+        content: '❌ [SYSTEM ERROR]: Failed to deliver message to Tempest AI server.',
+      });
+      state.setStreaming(false);
+    }
+  } else {
+    state.addMessage({
+      id: Date.now().toString(),
+      role: 'system',
+      content: '❌ [SYSTEM ERROR]: Nexus socket interface uninitialized.',
+    });
+    state.setStreaming(false);
+  }
+};

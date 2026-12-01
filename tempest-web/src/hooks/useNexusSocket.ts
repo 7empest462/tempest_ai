@@ -11,10 +11,17 @@ import {
 export function useNexusSocket() {
   const socketRef = useRef<WebSocket | null>(null);
 
-  const sendNexus = (type: string, payload: any) => {
+  const sendNexus = (type: string, payload: any): boolean => {
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({ type, payload }));
+      try {
+        socketRef.current.send(JSON.stringify({ type, payload }));
+        return true;
+      } catch (err) {
+        console.error('❌ [NEXUS]: Send error:', err);
+        return false;
+      }
     }
+    return false;
   };
 
   useEffect(() => {
@@ -32,10 +39,17 @@ export function useNexusSocket() {
         console.log('📡 [NEXUS]: Connection established.');
         const store = useStore.getState();
         store.setConnected(true);
-        // Dispatch event to fetch explorer, history, and memories
+        // Dispatch event to fetch explorer, history, memories, and social graph
         sendNexus('ListFiles', { path: '.' });
         sendNexus('GetHistory', {});
         sendNexus('GetMemories', {});
+        sendNexus('GetSocialGraph', {});
+      };
+
+      socket.onerror = (err) => {
+        console.error('❌ [NEXUS]: Socket error occurred:', err);
+        const store = useStore.getState();
+        store.setConnected(false);
       };
 
       socket.onclose = () => {
@@ -47,8 +61,12 @@ export function useNexusSocket() {
       };
 
       socket.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        handleMessage(msg);
+        try {
+          const msg = JSON.parse(event.data);
+          handleMessage(msg);
+        } catch (err) {
+          console.error('❌ [NEXUS]: Failed to parse WS message:', err);
+        }
       };
     };
 
@@ -69,6 +87,18 @@ export function useNexusSocket() {
           break;
         case 'Telemetry':
           store.setMetrics(msg.payload.cpu, msg.payload.gpu, `${msg.payload.ram}`);
+          break;
+        case 'PlayerTelemetry':
+          store.setGameTelemetry(msg.payload);
+          store.setGameConnected(true);
+          break;
+        case 'CommMessage':
+          store.addCommMessage({
+            id: Date.now().toString() + Math.random().toString(36).substring(2, 7),
+            sender: msg.payload.sender,
+            text: msg.payload.text,
+            timestamp: msg.payload.timestamp || new Date().toLocaleTimeString(),
+          });
           break;
         case 'InferenceMetrics':
           if (msg.payload.tps != null) {
@@ -97,6 +127,9 @@ export function useNexusSocket() {
           break;
         case 'FileTree':
           store.setExplorer(msg.payload.current_path, msg.payload.items);
+          break;
+        case 'FolderItems':
+          window.dispatchEvent(new CustomEvent('folder-items', { detail: msg.payload }));
           break;
         case 'FileContent': {
           const filePath = msg.payload.path || 'unknown';
@@ -186,6 +219,12 @@ export function useNexusSocket() {
         case 'SearchResults':
           store.setSearchResults(msg.payload.matches || []);
           store.setSearching(false);
+          break;
+        case 'SocialGraphData':
+          store.setSocialGraph(msg.payload.graph);
+          break;
+        case 'NpcDialogueResponse':
+          store.setLastNpcDialogue(msg.payload);
           break;
         case 'Error':
           store.appendStreamContent(`\n\n**System Error:** ${msg.payload.message}\n`);

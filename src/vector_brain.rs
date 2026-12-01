@@ -63,18 +63,7 @@ impl VectorBrain {
     }
 
     pub fn cosine_similarity(v1: &[f32], v2: &[f32]) -> f32 {
-        if v1.len() != v2.len() || v1.is_empty() {
-            return 0.0;
-        }
-        let dot_product: f32 = v1.iter().zip(v2.iter()).map(|(a, b)| a * b).sum();
-        let norm_v1: f32 = v1.iter().map(|a| a * a).sum::<f32>().sqrt();
-        let norm_v2: f32 = v2.iter().map(|a| a * a).sum::<f32>().sqrt();
-
-        if norm_v1 == 0.0 || norm_v2 == 0.0 {
-            0.0
-        } else {
-            dot_product / (norm_v1 * norm_v2)
-        }
+        crate::tool_rag::cosine_similarity(v1, v2)
     }
 
     pub fn search(&self, query_vector: &[f32], top_k: usize) -> Vec<(VectorEntry, f32)> {

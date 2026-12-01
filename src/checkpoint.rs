@@ -271,7 +271,6 @@ impl CheckpointManager {
     }
 
     /// Check if there's a pending (uncommitted) checkpoint.
-    #[allow(dead_code)]
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -294,7 +293,7 @@ impl CheckpointManager {
 
         let start_idx = len.saturating_sub(n);
         // Iterate from oldest to newest to capture the earliest original state
-        for cp in &self.stack[start_idx..] {
+        for cp in self.stack.iter().skip(start_idx) {
             for (path, original_content) in &cp.snapshots {
                 if !original_states.contains_key(path) {
                     original_states.insert(path.clone(), original_content.clone());
@@ -537,15 +536,24 @@ mod tests {
         assert_eq!(fs::read(&file_path).unwrap(), binary_data);
     }
 
+    fn setup_single_file_checkpoint(
+        filename: &str,
+        initial: &str,
+        label: &str,
+    ) -> (tempfile::TempDir, PathBuf, CheckpointManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join(filename);
+        fs::write(&file_path, initial).unwrap();
+        let mut mgr = CheckpointManager::new(10);
+        mgr.begin_checkpoint(label);
+        mgr.snapshot_file(&file_path);
+        (dir, file_path, mgr)
+    }
+
     #[test]
     fn test_rollback_pending() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("rollback.txt");
-        fs::write(&file_path, "original content").unwrap();
-
-        let mut mgr = CheckpointManager::new(10);
-        mgr.begin_checkpoint("rollback test");
-        mgr.snapshot_file(&file_path);
+        let (_dir, file_path, mut mgr) =
+            setup_single_file_checkpoint("rollback.txt", "original content", "rollback test");
 
         fs::write(&file_path, "dirty content").unwrap();
 
@@ -584,13 +592,8 @@ mod tests {
 
     #[test]
     fn test_external_change_detection() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("external.txt");
-        fs::write(&file_path, "base").unwrap();
-
-        let mut mgr = CheckpointManager::new(10);
-        mgr.begin_checkpoint("external mod test");
-        mgr.snapshot_file(&file_path);
+        let (_dir, file_path, mut mgr) =
+            setup_single_file_checkpoint("external.txt", "base", "external mod test");
 
         fs::write(&file_path, "agent mod").unwrap();
         mgr.commit_checkpoint();

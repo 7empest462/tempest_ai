@@ -114,10 +114,12 @@ impl StateStore for FileStateStore {
             while let Ok(Some(entry)) = entries.next_entry().await {
                 if let Some(name) = entry.file_name().to_str()
                     && name.starts_with(&file_prefix)
-                    && name.ends_with(".json")
+                    && let Some(after_scope) = name
+                        .strip_prefix(&safe_scope)
+                        .and_then(|s| s.strip_prefix('_'))
+                    && let Some(key) = after_scope.strip_suffix(".json")
                 {
-                    let key = name[safe_scope.len() + 1..name.len() - 5].to_string();
-                    keys.push(key);
+                    keys.push(key.to_string());
                 }
             }
         }

@@ -2,7 +2,7 @@ use super::{AgentTool, ToolContext};
 use crate::error::ExecutionError;
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,19 +34,7 @@ impl AgentTool for RunCommandTool {
         true
     } // Mark as modifying to ensure human-in-the-loop for shell execution
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<RunCommandArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RunCommandArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -110,8 +98,11 @@ impl AgentTool for RunCommandTool {
                 let mut full_output = format!("Exit Status: {}\n{}", status, combined);
 
                 if full_output.len() > 10000 {
-                    let head = &full_output[..2000];
-                    let tail = &full_output[full_output.len() - 8000..];
+                    let head_end = full_output.floor_char_boundary(2000);
+                    let tail_start =
+                        full_output.ceil_char_boundary(full_output.len().saturating_sub(8000));
+                    let head = full_output.get(..head_end).unwrap_or(&full_output);
+                    let tail = full_output.get(tail_start..).unwrap_or("");
                     full_output = format!(
                         "{}\n\n...[OUTPUT TRUNCATED - Showing first 2k and last 8k bytes]...\n\n{}",
                         head, tail
@@ -149,19 +140,7 @@ impl AgentTool for RunTestsTool {
         false
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<RunTestsArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RunTestsArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -202,19 +181,7 @@ impl AgentTool for BuildProjectTool {
         false
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<BuildProjectArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<BuildProjectArgs>(self)
     }
 
     async fn execute(&self, _args: &Value, context: ToolContext) -> Result<String> {

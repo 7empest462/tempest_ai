@@ -1,6 +1,7 @@
 use serde_json::json;
+use std::io::Write;
 
-fn main() {
+fn main() -> Result<(), serde_json::Error> {
     let mut native_tool_calls = Vec::new();
     let mut max_tool_index: usize = 0;
 
@@ -29,11 +30,11 @@ fn main() {
             && let Some(name_str) = func.get("name").and_then(|n| n.as_str())
         {
             if let Some(stripped) = name_str.strip_prefix("__idx_") {
-                if let Some(end) = stripped.find("__")
-                    && let Ok(num) = stripped[..end].parse::<usize>()
+                if let Some((idx_part, real_name)) = stripped.split_once("__")
+                    && let Ok(num) = idx_part.parse::<usize>()
                 {
                     override_idx = Some(num);
-                    actual_name = stripped[end + 2..].to_string();
+                    actual_name = real_name.to_string();
                 }
             } else {
                 actual_name = name_str.to_string();
@@ -65,17 +66,24 @@ fn main() {
         }
 
         if !actual_name.is_empty()
-            && native_tool_calls[extracted_idx]["function"]["name"]
-                .as_str()
+            && let Some(func) = native_tool_calls
+                .get_mut(extracted_idx)
+                .and_then(|entry| entry.get_mut("function"))
+                .and_then(|func| func.as_object_mut())
+            && func
+                .get("name")
+                .and_then(|n| n.as_str())
                 .unwrap_or("")
                 .is_empty()
         {
-            native_tool_calls[extracted_idx]["function"]["name"] = json!(actual_name);
+            func.insert("name".to_string(), json!(actual_name));
         }
     }
 
-    println!(
+    let _ = writeln!(
+        std::io::stdout(),
         "{}",
-        serde_json::to_string_pretty(&native_tool_calls).unwrap()
+        serde_json::to_string_pretty(&native_tool_calls)?
     );
+    Ok(())
 }

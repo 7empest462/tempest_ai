@@ -80,6 +80,30 @@ export function CommandPalette() {
             </Command.Group>
 
             <Command.Group
+              heading="Studio & AI Engine Tools"
+              className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 px-3 pt-4"
+            >
+              <Command.Item
+                onSelect={() => {
+                  useStore.getState().setModelBuilderOpen(true);
+                  setOpen(false);
+                }}
+                className="flex items-center px-3 py-3 mt-1 rounded-lg cursor-pointer hover:bg-accent/20 aria-selected:bg-accent/20 text-foreground text-sm transition-colors"
+              >
+                🎛️ Build Custom Ollama Model (LoRA & RAG Studio)
+              </Command.Item>
+              <Command.Item
+                onSelect={() => {
+                  useStore.getState().setBlastRadiusOpen(true);
+                  setOpen(false);
+                }}
+                className="flex items-center px-3 py-3 mt-1 rounded-lg cursor-pointer hover:bg-accent/20 aria-selected:bg-accent/20 text-foreground text-sm transition-colors"
+              >
+                💥 Analyze AST Blast Radius Impact
+              </Command.Item>
+            </Command.Group>
+
+            <Command.Group
               heading="Workspace"
               className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 px-3 pt-4"
             >

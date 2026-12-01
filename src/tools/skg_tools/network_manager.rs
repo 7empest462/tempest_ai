@@ -3,17 +3,23 @@
 // ==========================================
 
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use sysinfo::System;
 use tempest_monitor::system_helper::get_sockets;
 
 // ── list_network_sockets ───────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "list_network_sockets",
-    description = "Lists active network connections. Highly Recommended: Use 'pid' to filter results for a specific process to avoid overwhelming context."
-)]
-pub async fn list_network_sockets(
+skg_sync_tool! {
+    struct: ListNetworkSocketsTool,
+    name: "list_network_sockets",
+    description: "Lists active network connections. Highly Recommended: Use 'pid' to filter results for a specific process to avoid overwhelming context.",
+    fn: list_network_sockets(
+        pid: Option<i32>,
+        limit: Option<usize>,
+        @ctx
+    )
+}
+
+pub fn list_network_sockets(
     pid: Option<i32>,
     limit: Option<usize>,
     _ctx: &ToolCallContext,

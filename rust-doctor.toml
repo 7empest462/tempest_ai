@@ -1,0 +1,5 @@
+# Upstream crates (e.g. mistralrs, kalosm, kalosm-sound, portable-pty, wasmtime, serde_with)
+# internally pin or conflict on incompatible major dependency versions that cannot be unified here.
+[rules]
+"rust_doctor::cargo::duplicate_major_versions" = "off"
+

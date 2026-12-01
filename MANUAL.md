@@ -64,10 +64,20 @@ Every modification made by Tempest triggers an **Automatic Checkpoint**.
 - Toggle **Safe Mode** via `/safemode` or the `Ctrl+P` palette.
 - When **ON**, Tempest will block and show you a **Unified Diff Preview** for every change, waiting for your explicit approval to proceed.
 
+### Custom Model Creation (`/create-model`)
+- Create tailored Ollama models on-the-fly: `/create-model <name> <base_model> <system_prompt>`
+- Example: `/create-model tempest-rust:8b llama3.2:1b You are a specialized Rust engineer.`
+- Native tool `create_ollama_model` supports `--adapter`, `--rag`, and `--num_ctx` parameters.
+
+### AST Blast-Radius Analyzer (`/blast-radius`)
+- Compute structural impact reports before modifying code: `/blast-radius <symbol_name>`
+- Example: `/blast-radius CreateModelTool`
+- Native tool `analyze_blast_radius` scans workspace call graphs to report direct callers, risk score, and test recommendations.
+
 ---
 
 ## 🔧 Configuration
-Configuration is stored in `config.toml`. Key v0.3.7 fields:
+Configuration is stored in `config.toml`. Key v0.3.8 fields:
 - `tui_theme`: Your persistent aesthetic choice (Ocean, Mocha, Solarized).
 - `mlx_model`: Default native engine preset for Apple Silicon.
 - `gemini_model`: The default model string for Gemini mode (e.g. `gemini-3.5-flash`).

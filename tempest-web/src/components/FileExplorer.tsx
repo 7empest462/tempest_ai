@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore } from '../store';
-import { File, Folder, ChevronRight, FilePlus, FolderPlus, Edit2, Trash2 } from 'lucide-react';
+import { File, Folder, ChevronRight, FilePlus, FolderPlus, Edit2, Trash2, Zap } from 'lucide-react';
 import { playTabSwitchSound } from '../utils/audio';
 
 export function FileExplorer() {
-  const { currentPath, fileItems } = useStore();
+  const { currentPath, fileItems, setBlastRadiusOpen } = useStore();
   const [activeAction, setActiveAction] = useState<'createFile' | 'createFolder' | null>(null);
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [deletingItem, setDeletingItem] = useState<any | null>(null);
@@ -333,6 +333,18 @@ export function FileExplorer() {
 
                   {item.name !== '..' && (
                     <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const fullPath =
+                            currentPath === '.' ? item.name : `${currentPath}/${item.name}`;
+                          setBlastRadiusOpen(true, fullPath);
+                        }}
+                        className="p-1 hover:bg-amber-500/20 rounded text-amber-400 hover:text-amber-300 transition-colors"
+                        title="Analyze AST Blast Radius"
+                      >
+                        <Zap size={13} />
+                      </button>
                       <button
                         onClick={(e) => handleRenameClick(e, item)}
                         className="p-1 hover:bg-white/10 rounded text-muted-foreground hover:text-white transition-colors"

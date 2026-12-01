@@ -148,22 +148,21 @@ pub fn get_native_skills() -> Vec<NativeSkill> {
     ]
 }
 
-pub fn skills_dir() -> PathBuf {
+fn tempest_subdir(name: &str) -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = home.join(".tempest").join("skills");
+    let dir = home.join(".tempest").join(name);
     if !dir.exists() {
         let _ = fs::create_dir_all(&dir);
     }
     dir
 }
 
+pub fn skills_dir() -> PathBuf {
+    tempest_subdir("skills")
+}
+
 pub fn brain_dir() -> PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = home.join(".tempest").join("brain");
-    if !dir.exists() {
-        let _ = fs::create_dir_all(&dir);
-    }
-    dir
+    tempest_subdir("brain")
 }
 
 pub fn load_skills() -> Vec<Skill> {
@@ -188,9 +187,8 @@ pub fn load_skills() -> Vec<Skill> {
                 && content.starts_with("---")
             {
                 let parts: Vec<&str> = content.split("---").collect();
-                if parts.len() >= 3 {
-                    let yaml = parts[1];
-                    let instructions = parts[2..].join("---").trim().to_string();
+                if let [_, yaml, rest @ ..] = parts.as_slice() {
+                    let instructions = rest.join("---").trim().to_string();
 
                     let mut name = String::new();
                     let mut description = String::new();

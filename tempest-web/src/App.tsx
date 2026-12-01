@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 // @ts-ignore
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from 'react-resizable-panels';
 import type { PanelImperativeHandle } from 'react-resizable-panels';
-import { useStore } from './store';
+import { useStore, sendPrompt } from './store';
 import { TerminalPanel } from './components/TerminalPanel';
 import { FileExplorer } from './components/FileExplorer';
 import { ChatInterface } from './components/ChatInterface';
@@ -11,13 +11,16 @@ import { CodeEditor } from './components/CodeEditor';
 import { CommandPalette } from './components/CommandPalette';
 import { CodeSearch } from './components/CodeSearch';
 import { SettingsPanel } from './components/SettingsPanel';
+import { GameMasterPanel } from './components/GameMasterPanel';
 import { SafeModeModal } from './components/SafeModeModal';
 import { AskUserModal } from './components/AskUserModal';
 import { AgentTimeline } from './components/AgentTimeline';
 import { TurnReviewModal } from './components/TurnReviewModal';
+import { ModelBuilderModal } from './components/ModelBuilderModal';
+import { BlastRadiusModal } from './components/BlastRadiusModal';
 import { useNexusSocket } from './hooks/useNexusSocket';
 import * as wasm from './pkg/tempest_wasm.js';
-import { Folder, Brain, Search, Settings, Terminal } from 'lucide-react';
+import { Folder, Brain, Search, Settings, Terminal, Sliders, Flame, Cpu, ChevronDown, Gamepad2 } from 'lucide-react';
 import { playTabSwitchSound, playPanelResizeSound } from './utils/audio';
 
 export default function App() {
@@ -25,6 +28,7 @@ export default function App() {
   const {
     isConnected,
     engineStatus,
+    plannerModel,
     cpu,
     gpu,
     ram,
@@ -43,6 +47,8 @@ export default function App() {
     setChatViewMode,
     isFileEditable,
     setFileEditable,
+    setModelBuilderOpen,
+    setBlastRadiusOpen,
   } = useStore();
 
   useNexusSocket();
@@ -118,12 +124,33 @@ export default function App() {
 
       {/* Header */}
       <header className="flex-none h-14 glass-panel border-b border-border/50 flex items-center justify-between px-6 z-10">
-        <div className="flex items-center gap-3">
-          <span className="text-xl">🌪️</span>
-          <h1 className="text-lg font-semibold tracking-widest">
-            TEMPEST{' '}
-            <span className="text-accent drop-shadow-[0_0_8px_rgba(0,242,255,0.4)]">AI</span>
-          </h1>
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="text-xl">🌪️</span>
+            <h1 className="text-lg font-semibold tracking-widest">
+              TEMPEST{' '}
+              <span className="text-accent drop-shadow-[0_0_8px_rgba(0,242,255,0.4)]">AI</span>
+            </h1>
+          </div>
+
+          {/* ⚡ Interactive Model Selector Dropdown */}
+          <div className="flex items-center gap-1.5 bg-white/5 border border-accent/40 rounded-lg px-3 py-1.5 text-xs font-mono shadow-[0_0_12px_rgba(0,242,255,0.1)] hover:border-accent transition-all group">
+            <Cpu className="w-3.5 h-3.5 text-accent animate-pulse" />
+            <select
+              value={plannerModel !== '--' ? plannerModel : 'tempest-rust-expert:8b'}
+              onChange={(e) => sendPrompt(`/switch ${e.target.value}`)}
+              className="bg-transparent text-white outline-none cursor-pointer font-mono font-semibold appearance-none pr-4 hover:text-accent transition-colors"
+              title="Click to switch active backend model"
+            >
+              <option value="tempest-rust-expert:8b" className="bg-slate-900 text-white">⚡ tempest-rust-expert:8b</option>
+              <option value="lfm2.5:8b" className="bg-slate-900 text-white">🤖 lfm2.5:8b (Default)</option>
+              <option value="qwen2.5-coder:14b" className="bg-slate-900 text-white">💻 qwen2.5-coder:14b</option>
+              <option value="llama3.1:8b" className="bg-slate-900 text-white">🦙 llama3.1:8b</option>
+              <option value="deepseek-r1:14b" className="bg-slate-900 text-white">🧠 deepseek-r1:14b</option>
+              <option value="mistral:7b" className="bg-slate-900 text-white">🌪️ mistral:7b</option>
+            </select>
+            <ChevronDown className="w-3 h-3 text-muted-foreground group-hover:text-accent -ml-3 pointer-events-none transition-colors" />
+          </div>
         </div>
         <div className="flex items-center gap-6">
           <button
@@ -131,6 +158,22 @@ export default function App() {
             className="flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-mono transition-all cursor-pointer bg-white/5 border-border text-muted-foreground hover:bg-white/10 hover:text-white"
           >
             {chatViewMode === 'classic' ? 'CLASSIC VIEW' : 'TIMELINE VIEW'}
+          </button>
+
+          <button
+            onClick={() => setModelBuilderOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-mono transition-all cursor-pointer bg-white/5 border-border text-muted-foreground hover:bg-white/10 hover:text-white"
+            title="Create Custom Ollama Model with LoRA & RAG"
+          >
+            <Sliders size={14} className="text-accent" /> MODEL STUDIO
+          </button>
+
+          <button
+            onClick={() => setBlastRadiusOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-mono transition-all cursor-pointer bg-white/5 border-border text-muted-foreground hover:bg-white/10 hover:text-white"
+            title="AST Blast Radius Impact Analyzer"
+          >
+            <Flame size={14} className="text-amber-400" /> BLAST RADIUS
           </button>
 
           <button
@@ -185,6 +228,7 @@ export default function App() {
                 { id: 'agent', label: 'Core', icon: Brain },
                 { id: 'search', label: 'Diagnostics', icon: Search },
                 { id: 'settings', label: 'Tuning', icon: Settings },
+                { id: 'gamemaster', label: 'GM World', icon: Gamepad2 },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
@@ -214,6 +258,7 @@ export default function App() {
               {activeTab === 'agent' && <MissionControl />}
               {activeTab === 'search' && <CodeSearch />}
               {activeTab === 'settings' && <SettingsPanel />}
+              {activeTab === 'gamemaster' && <GameMasterPanel />}
             </div>
           </Panel>
 
@@ -243,7 +288,7 @@ export default function App() {
                 defaultSize="40"
                 minSize="20"
                 style={{ minWidth: '300px' }}
-                className="glass-panel border border-border/50 rounded-xl overflow-hidden flex flex-col"
+                className="glass-panel border border-border/50 rounded-xl overflow-visible relative flex flex-col"
               >
                 <div className="p-3 border-b border-border/50 flex justify-between items-center bg-black/20">
                   <span className="font-mono text-sm truncate pr-4">{activeFile.name}</span>
@@ -281,6 +326,8 @@ export default function App() {
             </>
           )}
         </PanelGroup>
+        <ModelBuilderModal />
+        <BlastRadiusModal />
       </main>
 
       {/* Bottom Terminal Overlay Panel */}

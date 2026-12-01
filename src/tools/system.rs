@@ -2,14 +2,13 @@ use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::IntoDiagnostic;
 use miette::Result;
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use sysinfo::System;
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
 pub struct SystemdManagerArgs {
     /// The systemctl action to perform.
     pub action: String,
@@ -32,20 +31,7 @@ impl AgentTool for SystemdManagerTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<SystemdManagerArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<SystemdManagerArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -93,7 +79,6 @@ impl AgentTool for SystemdManagerTool {
 pub struct CurrentProcessTool;
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
 pub struct NoArgs {}
 
 #[async_trait]
@@ -105,18 +90,7 @@ impl AgentTool for CurrentProcessTool {
         "Returns technical details about the agent's own process state (RAM, uptime)."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings.into_generator().into_root_schema_for::<NoArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<NoArgs>(self)
     }
 
     async fn execute(&self, _args: &Value, _context: ToolContext) -> Result<String> {

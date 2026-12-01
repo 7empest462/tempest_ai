@@ -19,6 +19,16 @@ pub struct McpServer {
 }
 
 impl McpServer {
+    async fn write_json_line(stdout: &mut tokio::io::Stdout, value: &Value) {
+        match serde_json::to_string(value) {
+            Ok(mut line) => {
+                line.push('\n');
+                let _ = stdout.write_all(line.as_bytes()).await;
+            }
+            Err(e) => tracing::error!("Failed to serialize MCP JSON response: {}", e),
+        }
+    }
+
     pub fn new(
         agent: Agent,
         event_rx: Option<tokio::sync::mpsc::Receiver<crate::tui::AgentEvent>>,
@@ -35,119 +45,14 @@ impl McpServer {
         let mut reader = BufReader::new(tokio::io::stdin());
         let mut stdout = tokio::io::stdout();
 
-        let mut rx = self.event_rx.lock().await.take().unwrap_or_else(|| {
+        let rx = self.event_rx.lock().await.take().unwrap_or_else(|| {
             // Fallback: if no receiver was passed, create a new channel
             let (tx, rx) = tokio::sync::mpsc::channel(100);
             *self.agent.event_tx.lock() = Some(tx);
             rx
         });
 
-        let mut stdout_clone = tokio::io::stdout();
-
-        tokio::spawn(async move {
-            while let Some(event) = rx.recv().await {
-                match event {
-                    crate::tui::AgentEvent::SystemUpdate(text) => {
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": text } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::Thinking(text) => {
-                        let status_text = text.unwrap_or_else(|| "Thinking...".to_string());
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": status_text } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::SubagentStatus(Some(text)) => {
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": text } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::StreamToken(token) => {
-                        let resp = ChatPayload {
-                            content: token,
-                            reasoning: None,
-                            is_streaming: true,
-                            done: false,
-                        };
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::ReasoningToken(token) => {
-                        let resp = ChatPayload {
-                            content: String::new(),
-                            reasoning: Some(token),
-                            is_streaming: true,
-                            done: false,
-                        };
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::SentinelUpdate { log, .. } => {
-                        let resp = ChatPayload {
-                            content: String::new(),
-                            reasoning: Some(log),
-                            is_streaming: true,
-                            done: false,
-                        };
-                        let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::EditorEdit { path, content } => {
-                        let envelope = json!({
-                            "jsonrpc": "2.0",
-                            "method": "tempest/edit",
-                            "params": { "path": path, "content": content }
-                        });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    crate::tui::AgentEvent::TelemetryMetrics { cpu, gpu, ram, tps } => {
-                        let envelope = json!({
-                            "jsonrpc": "2.0",
-                            "method": "tempest/telemetry",
-                            "params": {
-                                "cpu": cpu,
-                                "gpu": gpu,
-                                "ram": ram,
-                                "tps": tps
-                            }
-                        });
-                        let _ = stdout_clone
-                            .write_all(
-                                (serde_json::to_string(&envelope).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
-                    }
-                    _ => {}
-                }
-                let _ = stdout_clone.flush().await;
-            }
-        });
+        Self::spawn_agent_event_relay(rx);
 
         loop {
             let mut line = String::new();
@@ -173,11 +78,7 @@ impl McpServer {
                             "id": id,
                             "error": { "code": -32602, "message": format!("Invalid semantic request: {}", e) }
                         });
-                        let _ = stdout
-                            .write_all(
-                                (serde_json::to_string(&error_resp).unwrap() + "\n").as_bytes(),
-                            )
-                            .await;
+                        Self::write_json_line(&mut stdout, &error_resp).await;
                         continue;
                     }
                 };
@@ -186,59 +87,10 @@ impl McpServer {
                     .await?;
                 continue;
             }
-            // ... (rest of standard MCP methods)
 
-            // Fallback to standard MCP
-            let response = match method {
-                "initialize" => {
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "protocolVersion": "2024-11-05",
-                            "capabilities": { "tools": { "listChanged": false } },
-                            "serverInfo": { "name": "TempestAI-Server", "version": "0.1.0" }
-                        }
-                    })
-                }
-                "tools/list" => {
-                    let mut tool_list = Vec::new();
-                    for entry in self.agent.get_tools().iter() {
-                        let tool = entry.value();
-                        let info = tool.tool_info();
-                        tool_list.push(json!({
-                            "name": info.function.name,
-                            "description": info.function.description,
-                            "inputSchema": info.function.parameters
-                        }));
-                    }
-                    json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_list } })
-                }
-                "tools/call" => {
-                    let params = request
-                        .get("params")
-                        .ok_or_else(|| miette!("Missing params"))?;
-                    let name = params
-                        .get("name")
-                        .and_then(|n| n.as_str())
-                        .ok_or_else(|| miette!("Missing tool name"))?;
-                    let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-
-                    let result = self.agent.execute_tool_by_name(name, &arguments).await;
-                    match result {
-                        Ok(output) => {
-                            json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{"type": "text", "text": output}] } })
-                        }
-                        Err(e) => {
-                            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": e.to_string() } })
-                        }
-                    }
-                }
-                _ => {
-                    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })
-                }
-            };
-
+            let response = self
+                .handle_standard_mcp_method(id, method, &request)
+                .await?;
             let response_line = serde_json::to_string(&response).into_diagnostic()? + "\n";
             stdout
                 .write_all(response_line.as_bytes())
@@ -248,6 +100,139 @@ impl McpServer {
         }
 
         Ok(())
+    }
+
+    fn spawn_agent_event_relay(mut rx: tokio::sync::mpsc::Receiver<crate::tui::AgentEvent>) {
+        let mut stdout_clone = tokio::io::stdout();
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let Some(envelope) = Self::agent_event_to_jsonrpc(event) {
+                    Self::write_json_line(&mut stdout_clone, &envelope).await;
+                }
+                let _ = stdout_clone.flush().await;
+            }
+        });
+    }
+
+    fn agent_event_to_jsonrpc(event: crate::tui::AgentEvent) -> Option<Value> {
+        match event {
+            crate::tui::AgentEvent::SystemUpdate(text) => Some(
+                json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": text } }),
+            ),
+            crate::tui::AgentEvent::Thinking(text) => {
+                let status_text = text.unwrap_or_else(|| "Thinking...".to_string());
+                Some(
+                    json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": status_text } }),
+                )
+            }
+            crate::tui::AgentEvent::SubagentStatus(Some(text)) => Some(
+                json!({ "jsonrpc": "2.0", "method": "tempest/status", "params": { "text": text } }),
+            ),
+            crate::tui::AgentEvent::StreamToken(token) => {
+                let resp = ChatPayload {
+                    content: token,
+                    reasoning: None,
+                    is_streaming: true,
+                    done: false,
+                };
+                Some(
+                    json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } }),
+                )
+            }
+            crate::tui::AgentEvent::ReasoningToken(token) => {
+                let resp = ChatPayload {
+                    content: String::new(),
+                    reasoning: Some(token),
+                    is_streaming: true,
+                    done: false,
+                };
+                Some(
+                    json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } }),
+                )
+            }
+            crate::tui::AgentEvent::SentinelUpdate { log, .. } => {
+                let resp = ChatPayload {
+                    content: String::new(),
+                    reasoning: Some(log),
+                    is_streaming: true,
+                    done: false,
+                };
+                Some(
+                    json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": resp } }),
+                )
+            }
+            crate::tui::AgentEvent::EditorEdit { path, content } => Some(json!({
+                "jsonrpc": "2.0",
+                "method": "tempest/edit",
+                "params": { "path": path, "content": content }
+            })),
+            crate::tui::AgentEvent::TelemetryMetrics { cpu, gpu, ram, tps } => Some(json!({
+                "jsonrpc": "2.0",
+                "method": "tempest/telemetry",
+                "params": {
+                    "cpu": cpu,
+                    "gpu": gpu,
+                    "ram": ram,
+                    "tps": tps
+                }
+            })),
+            _ => None,
+        }
+    }
+
+    async fn handle_standard_mcp_method(
+        &self,
+        id: Option<Value>,
+        method: &str,
+        request: &Value,
+    ) -> Result<Value> {
+        let response = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": "TempestAI-Server", "version": "0.1.0" }
+                }
+            }),
+            "tools/list" => {
+                let mut tool_list = Vec::new();
+                for entry in self.agent.get_tools().iter() {
+                    let tool = entry.value();
+                    let info = tool.tool_info();
+                    tool_list.push(json!({
+                        "name": info.function.name,
+                        "description": info.function.description,
+                        "inputSchema": info.function.parameters
+                    }));
+                }
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_list } })
+            }
+            "tools/call" => {
+                let params = request
+                    .get("params")
+                    .ok_or_else(|| miette!("Missing params"))?;
+                let name = params
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .ok_or_else(|| miette!("Missing tool name"))?;
+                let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+
+                match self.agent.execute_tool_by_name(name, &arguments).await {
+                    Ok(output) => {
+                        json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{"type": "text", "text": output}] } })
+                    }
+                    Err(e) => {
+                        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": e.to_string() } })
+                    }
+                }
+            }
+            _ => {
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })
+            }
+        };
+        Ok(response)
     }
 
     async fn handle_tempest_request(
@@ -262,7 +247,7 @@ impl McpServer {
                 editor_context,
                 ..
             } => {
-                println!("DEBUG RUST: Handling tempest/chat - message: '{}'", message);
+                tracing::debug!("DEBUG RUST: Handling tempest/chat - message: '{}'", message);
 
                 // Abort any previous active runs gracefully by setting the stop flag
                 if let Some(prev_flag) = self.active_stop_flag.lock().clone() {
@@ -277,7 +262,7 @@ impl McpServer {
                 // Update editor context in agent
                 if let Some(ctx) = editor_context {
                     *self.agent.editor_context.lock() = Some(ctx);
-                    println!("DEBUG RUST: Injected editor context");
+                    tracing::debug!("DEBUG RUST: Injected editor context");
                 }
 
                 let agent_clone = self.agent.clone();
@@ -295,7 +280,7 @@ impl McpServer {
                 // Run the agent asynchronously
                 tokio::spawn(async move {
                     if let Err(e) = agent_clone.run(message_final, stop_flag).await {
-                        eprintln!("Agent run error: {}", e);
+                        tracing::error!("Agent run error: {}", e);
                     }
 
                     // Send final 'done' notification so UI re-enables button
@@ -306,9 +291,7 @@ impl McpServer {
                         done: true,
                     };
                     let envelope = json!({ "jsonrpc": "2.0", "method": "tempest/chat", "params": { "payload": final_resp } });
-                    let _ = stdout_clone
-                        .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
-                        .await;
+                    Self::write_json_line(&mut stdout_clone, &envelope).await;
                     let _ = stdout_clone.flush().await;
 
                     // Clear active chat ID
@@ -338,9 +321,7 @@ impl McpServer {
                     }
                 });
 
-                let _ = stdout_param
-                    .write_all((serde_json::to_string(&ack).unwrap() + "\n").as_bytes())
-                    .await;
+                Self::write_json_line(stdout_param, &ack).await;
                 let _ = stdout_param.flush().await;
             }
             TempestRequest::Status => {
@@ -354,9 +335,7 @@ impl McpServer {
                     context_tokens: 0,
                 };
                 let envelope = json!({ "jsonrpc": "2.0", "id": id, "result": resp });
-                let _ = stdout_param
-                    .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
-                    .await;
+                Self::write_json_line(stdout_param, &envelope).await;
                 let _ = stdout_param.flush().await;
             }
             TempestRequest::SwitchBackend { backend } => {
@@ -365,18 +344,14 @@ impl McpServer {
                     message: format!("Switched to {}", backend),
                 };
                 let envelope = json!({ "jsonrpc": "2.0", "id": id, "result": resp });
-                let _ = stdout_param
-                    .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
-                    .await;
+                Self::write_json_line(stdout_param, &envelope).await;
                 let _ = stdout_param.flush().await;
             }
             TempestRequest::ClearHistory => {
                 self.agent.clear_history();
                 let resp = TempestResponse::ClearHistoryResponse { success: true };
                 let envelope = json!({ "jsonrpc": "2.0", "id": id, "result": resp });
-                let _ = stdout_param
-                    .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
-                    .await;
+                Self::write_json_line(stdout_param, &envelope).await;
                 let _ = stdout_param.flush().await;
             }
             TempestRequest::GetState => {
@@ -387,9 +362,7 @@ impl McpServer {
                     recent_tool_calls: vec![],
                 };
                 let envelope = json!({ "jsonrpc": "2.0", "id": id, "result": resp });
-                let _ = stdout_param
-                    .write_all((serde_json::to_string(&envelope).unwrap() + "\n").as_bytes())
-                    .await;
+                Self::write_json_line(stdout_param, &envelope).await;
                 let _ = stdout_param.flush().await;
             }
         }

@@ -7,7 +7,6 @@ use std::path::Path;
 #[derive(Debug, Deserialize, Clone)]
 pub struct Rule {
     pub name: String,
-    #[allow(dead_code)]
     pub description: Option<String>,
     pub globs: Option<Vec<String>>,
     pub always_apply: Option<bool>,
@@ -51,8 +50,8 @@ impl RuleEngine {
         if let Ok(rules) = self.load_from_dir(&local_dir) {
             for local_rule in rules {
                 // Local overrides global with same name
-                if let Some(pos) = all_rules.iter().position(|r| r.name == local_rule.name) {
-                    all_rules[pos] = local_rule;
+                if let Some(existing) = all_rules.iter_mut().find(|r| r.name == local_rule.name) {
+                    *existing = local_rule;
                 } else {
                     all_rules.push(local_rule);
                 }
@@ -88,12 +87,10 @@ impl RuleEngine {
         }
 
         let parts: Vec<&str> = content.split("---").collect();
-        if parts.len() < 3 {
+        let [_, yaml, rest @ ..] = parts.as_slice() else {
             return None;
-        }
-
-        let yaml = parts[1];
-        let body = parts[2..].join("---").trim().to_string();
+        };
+        let body = rest.join("---").trim().to_string();
 
         let mut name = String::new();
         let mut description = None;
@@ -118,8 +115,8 @@ impl RuleEngine {
                 );
             } else if let Some(stripped) = line.strip_prefix("globs:") {
                 let glob_str = stripped.trim();
-                if glob_str.starts_with('[') && glob_str.ends_with(']') {
-                    let items: Vec<String> = glob_str[1..glob_str.len() - 1]
+                if let Some(inner) = glob_str.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    let items: Vec<String> = inner
                         .split(',')
                         .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
                         .collect();

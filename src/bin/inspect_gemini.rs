@@ -1,13 +1,14 @@
 use futures::StreamExt;
 use reqwest::Client;
+use std::io::Write;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_key = match std::env::var("GEMINI_API_KEY") {
         Ok(key) => key,
         Err(_) => {
-            println!("GEMINI_API_KEY env var not set!");
-            return;
+            let _ = writeln!(std::io::stdout(), "GEMINI_API_KEY env var not set!");
+            return Ok(());
         }
     };
 
@@ -59,28 +60,29 @@ async fn main() {
         .bearer_auth(api_key)
         .json(&body)
         .send()
-        .await
-        .unwrap();
+        .await?;
 
     let mut stream = res.bytes_stream();
     let mut line_buffer = String::new();
 
     while let Some(chunk_res) = stream.next().await {
-        let bytes = chunk_res.unwrap();
+        let bytes = chunk_res?;
         let text = String::from_utf8_lossy(&bytes);
         line_buffer.push_str(&text);
 
-        while let Some(pos) = line_buffer.find('\n') {
-            let line = line_buffer[..pos].trim().to_string();
-            line_buffer = line_buffer[pos + 1..].to_string();
+        while let Some((raw_line, rest)) = line_buffer.split_once('\n') {
+            let line = raw_line.trim().to_string();
+            let remaining = rest.to_string();
+            line_buffer = remaining;
 
-            if line.starts_with("data: ") {
-                let data = line.strip_prefix("data: ").unwrap().trim();
+            if let Some(stripped) = line.strip_prefix("data: ") {
+                let data = stripped.trim();
                 if data == "[DONE]" {
                     break;
                 }
-                println!("RAW CHUNK: {}", data);
+                let _ = writeln!(std::io::stdout(), "RAW CHUNK: {}", data);
             }
         }
     }
+    Ok(())
 }

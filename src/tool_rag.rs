@@ -34,6 +34,7 @@ pub const TOOL_RAG_EMBEDDING_MODEL: &str = "nomic-embed-text";
 pub const ALWAYS_ON_TOOLS: &[&str] = &[
     "read_file",
     "write_file",
+    "replace_file_content",
     "run_command",
     "ask_user",
     "query_schema",
@@ -159,7 +160,10 @@ impl ToolVectorIndex {
 
         let mut embed_failures = 0usize;
         for (i, tool) in tools.iter().enumerate() {
-            let mut embedding = std::mem::take(&mut embeddings[i]);
+            let mut embedding = embeddings
+                .get_mut(i)
+                .map(std::mem::take)
+                .unwrap_or_default();
             let category = categorize_tool(tool.name());
             let tool_info = tool_dyn_to_info(tool.as_ref());
 
@@ -316,7 +320,6 @@ impl ToolVectorIndex {
         self.entries.len()
     }
 
-    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

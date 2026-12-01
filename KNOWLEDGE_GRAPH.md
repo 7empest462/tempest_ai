@@ -1,62 +1,99 @@
-# 🌪️ Tempest AI: Knowledge Graph (v0.3.7 "Cyber-Orchestrator")
+# 🌪️ Tempest AI: Knowledge Graph & Architecture Reference (v0.3.9 "Cyber-Orchestrator")
 
-This document visualizes the internal architecture and data flow of the Tempest AI engine, including the new AI Bridge, Sub-agent operations, and Context Manager.
+This document provides the authoritative architectural map, data flows, and subsystem specifications for the Tempest AI engine. It is optimized for pre-baked RAG knowledge ingestion into local LLMs.
 
-## 🧠 System Architecture (Mermaid)
+---
+
+## 🧠 Core System Architecture (Mermaid)
 
 ```mermaid
 graph TD
-    %% Entry & Configuration
-    User((USER)) -->|Input| TUI[src/tui.rs]
-    Main[src/main.rs: Binary] -->|Load Config| AppConfig[tempest_ai::AppConfig]
-    Main -->|Spawn| TUI
-    Main -->|Initialize| Agent[tempest_ai::Agent]
-    
-    %% Core Orchestration & Command Hub
-    TUI -->|UserRequest| Agent
-    TUI -->|Ctrl+P| Palette[Command Palette]
-    Palette -->|Hot-Swap| Inference[tempest_ai::inference::Backend]
-    
-    %% TUI & Explorer
-    TUI -->|Ctrl+E| Explorer[Cyber-Explorer]
-    Explorer -->|Navigate| Viewer[Cyber-Viewer]
-    
-    %% Inference Layer
-    Agent -->|State: Thinking| Inference
-    Inference -->|MLX Backend| MLX[Apple Metal GPU]
-    Inference -->|Ollama Backend| Ollama[System Resources]
-    Inference -->|AI Bridge| Bridge[src/ai_bridge.rs]
-    Bridge -->|API Request| Gemini[Google Gemini / Cloud]
-    Bridge -->|API Request| OpenAI[OpenAI API]
-    
-    %% Execution Loop & Safety
-    Inference -->|Raw Tokens| Normalizer[tempest_ai::inference::Normalizer]
-    Normalizer -->|Native ToolCalls| Agent
-    Agent -->|State: PendingTools| Checkpoint[tempest_ai::checkpoint::CheckpointManager]
-    Checkpoint -->|Backup Workspace| Storage[(.tempest/backups)]
-    Checkpoint -->|Dispatch| Tools[tempest_ai::tools::*]
-    Tools -->|Success/Failure| Agent
-    
-    %% Subsystems & Scalability
-    Tools -->|Agent Client Protocol (ACP)| AgentOps[src/tools/agent_ops.rs: Sub-agents]
-    Tools -->|Dynamic Tools| MCP[src/mcp.rs: JSON-RPC Servers]
-    AgentOps -->|Spawn Async| SubAgent[tempest_ai::Agent]
-    
-    %% Memory & Context Protection
-    Agent -->|Query| Memory[tempest_ai::memory::MemoryStore]
-    Memory -->|Vector Search| Brain[(vector_brain.json)]
-    Agent -->|Token Pressure| Context[src/context_manager.rs]
-    Context -->|Semantic Compaction| History[(history.json)]
-    Agent -->|Verify| Sentinel[tempest_ai::sentinel::Sentinel]
+    %% User Interfaces & Ingress
+    User((USER)) -->|Terminal TUI| TUI[src/tui.rs: Terminal Dashboard]
+    User -->|Web Studio UI| WebUI[tempest-web: React + Vite HUD]
+    WebUI -->|WebSocket JSON-RPC| Nexus[src/nexus.rs: Tempest Nexus Server]
+    Main[src/main.rs: Binary Entry] -->|Load Config| AppConfig[config.toml]
+    Main -->|Boot Engine| Agent[src/agent.rs: Agent Orchestrator]
+
+    %% Orchestration & Event Loop
+    TUI -->|AgentEvent Bus| Agent
+    Nexus -->|Turn Stream| Agent
+    Agent -->|State Machine| State[Thinking / PendingTools / Executing / Done]
+
+    %% Inference Engine
+    Agent -->|Inference Boundary| Inference[src/inference.rs: Backend Abstract]
+    Inference -->|Native Local| MLX[Apple Metal GPU / MLX]
+    Inference -->|Local Ollama| Ollama[Ollama Server - lfm2.5:8b]
+    Inference -->|Cloud Bridge| AIBridge[src/ai_bridge.rs: Provider Abstraction]
+    AIBridge -->|API Stream| Gemini[Google Gemini API]
+    AIBridge -->|API Stream| OpenAI[OpenAI API]
+
+    %% Tooling Subsystem
+    Agent -->|Tool Dispatch| ToolRegistry[src/tools/mod.rs: Native & MCP Registry]
+    ToolRegistry -->|AST Impact Scan| BlastRadius[src/tools/blast_radius.rs: AST Impact Analyzer]
+    ToolRegistry -->|Ollama Model Creator| CreateModel[src/tools/create_model.rs: Model Studio Engine]
+    ToolRegistry -->|Sub-agent ACP| AgentOps[src/tools/agent_ops.rs: Sub-Agent Spawner]
+    ToolRegistry -->|External Tools| MCP[src/mcp.rs: Model Context Protocol]
+
+    %% Safety & Context Control
+    Agent -->|Guard Rails| Sentinel[src/sentinel.rs: Loop & Privilege Guards]
+    Agent -->|Context Compaction| ContextMgr[src/context_manager.rs: Token Pressure Handler]
+    Agent -->|File Backups & Diffs| Checkpoint[src/checkpoint.rs: Reversible Git-like Diffs]
+    Checkpoint -->|Snapshot Storage| Backups[(.tempest/backups)]
+
+    %% Memory Subsystem
+    Agent -->|Vector RAG| ToolRAG[src/tool_rag.rs: Tool RAG Engine]
+    Agent -->|Memory Persistence| MemoryStore[src/memory.rs: Memory & SKG Engine]
 ```
 
-## 🛰️ Key Interaction Chains (v0.3.7)
+---
 
-### 1. The Inference Routing
-The `Backend` enum in `src/inference.rs` acts as the router for model execution. Depending on configuration (`--gemini`, `--mlx`, `--bridge`), Tempest AI will hot-swap the underlying LLM provider mid-flight. The new `AI Bridge` handles asynchronous streaming and REST requests to API services like Google Gemini.
+## 🛰️ Subsystem Specifications & Module Map
 
-### 2. Context & Memory Handling
-When the main thread detects token saturation, the `ContextManager` steps in. It intercepts the `history.json` payload and uses a secondary LLM pipeline to execute a **semantic compaction**, dropping noisy tokens while preserving intent, allowing near-infinite task lifespan.
+### 1. Engine Orchestration (`src/agent.rs`)
+- **Turn State Machine**: Explicit transitions (`Thinking` ➔ `PendingTools` ➔ `ExecutingTools` ➔ `StreamingContent` ➔ `Done`).
+- **Slash Commands**: Intercepts `/blast-radius`, `/create-model`, `/safemode`, `/toggle_hardcore`, and `/switch`. Automatically records turn outputs into history and streams events to both TUI and Web UI.
+- **Session Context**: Automatically injects system prompts, tool schemas, active rules (`AGENTS.md`), and workspace context prior to LLM inference.
 
-### 3. Agent Scalability & Delegation
-Through the Agent Client Protocol (ACP), the primary Agent can use `agent_ops.rs` to spawn recursive `Sub-Agent` instances. These sub-agents run in isolated asynchronous threads, complete designated sub-tasks, and report back via ACP, allowing the primary agent to conquer massive projects in parallel.
+### 2. Model Creation Engine (`src/tools/create_model.rs` & `/create-model`)
+- Constructs valid Ollama `Modelfile` definitions incorporating:
+  - **Base Model Inheritance** (`FROM <base_model>`)
+  - **LoRA Adapter pairing** (`ADAPTER <path.gguf>`)
+  - **Pre-baked RAG Knowledge File Ingestion** (`SYSTEM <rag_file_contents>`)
+  - **Hyperparameters** (`PARAMETER num_ctx <tokens>`, `PARAMETER temperature <temp>`)
+
+### 3. AST Blast Radius Impact Analyzer (`src/tools/blast_radius.rs` & `/blast-radius`)
+- Uses `arborium` tree-sitter parsers to perform workspace-wide AST analysis.
+- Supports both **Symbol-level** (`fn`, `struct`, `class`, `enum`) and **File-level** (auto-extracting all declared public definitions inside a target file) risk scoring.
+- Computes caller dependencies and assigns risk levels: 🟢 LOW (< 5 refs), 🟡 MEDIUM (5–15 refs), 🔴 HIGH (> 15 refs).
+
+### 4. Tempest Nexus Web Server (`src/nexus.rs` & `tempest-web`)
+- Provides real-time bidirectional WebSocket communication (`http://localhost:8080`).
+- Streams `StreamToken`, `ReasoningToken`, `InferenceMetrics`, `FileTree`, `FileContent`, and `TurnReviewRequest` events to React/Zustand client applications.
+
+### 5. Sentinel Safety & Checkpoint System (`src/sentinel.rs` & `src/checkpoint.rs`)
+- **Sentinel**: Detects infinite loops, privilege escalations, context window pressure, and hallucinated tool calls.
+- **CheckpointManager**: Automatically creates file diff snapshots before executing modifying tools, enabling full workspace undo functionality (`/undo`).
+
+---
+
+## 🛠️ Tool Calling Protocol & JSON Schema
+
+When generating tool calls, models MUST emit clean, structured JSON matching `AgentTool` definitions:
+
+```json
+{
+  "tool": "analyze_blast_radius",
+  "arguments": {
+    "symbol": "CreateModelTool",
+    "search_path": "."
+  }
+}
+```
+
+---
+
+## 🧪 Verification & Best Practices
+- **Rust Backend**: Build with `cargo build --release`, run tests with `cargo test`.
+- **Web UI**: Type-check with `npx tsc --noEmit`, lint with `npm run lint`.
+- **Model Ingestion**: When compiling custom models, embed `KNOWLEDGE_GRAPH.md` via `--rag KNOWLEDGE_GRAPH.md` to ensure maximum architectural grounding.

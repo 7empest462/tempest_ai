@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useStore } from '../store';
+import { useStore, sendPrompt } from '../store';
 import {
   Search,
   Loader2,
@@ -299,11 +299,7 @@ export function CodeSearch() {
               key={i}
               onClick={() => {
                 playTabSwitchSound();
-                // @ts-ignore
-                if (window.sendNexus) {
-                  // @ts-ignore
-                  window.sendNexus('Chat', { message: action.query });
-                }
+                sendPrompt(action.query);
               }}
               className="text-[10px] font-semibold text-left p-2 rounded bg-white/5 hover:bg-accent/20 hover:text-accent border border-white/5 hover:border-accent/30 transition-all text-muted-foreground cursor-pointer"
             >

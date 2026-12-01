@@ -1,3 +1,5 @@
+use std::io::Write;
+
 fn main() {
     let combined_content = r#"
 tion;             lab.original_scale = transform.scale;          }       lab.is_detached = true;    }
@@ -23,7 +25,7 @@ I'll search the rest of the codebase to locate where the UI button is created an
     let chars: Vec<char> = combined_content.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '{' {
+        if chars.get(i).copied() == Some('{') {
             let mut brace_count = 0;
             let mut in_str = false;
             let mut esc = false;
@@ -53,9 +55,14 @@ I'll search the rest of the codebase to locate where the UI button is created an
             }
 
             if let Some(end_idx) = end_idx {
-                let json_str: String = chars[start_idx..=end_idx].iter().collect();
-                println!("--- Found block start_idx: {} ---", start_idx);
-                println!("{}", json_str);
+                let json_str: String = chars
+                    .get(start_idx..=end_idx)
+                    .unwrap_or(&[])
+                    .iter()
+                    .collect();
+                let mut out = std::io::stdout();
+                let _ = writeln!(out, "--- Found block start_idx: {} ---", start_idx);
+                let _ = writeln!(out, "{}", json_str);
 
                 // Try to parse using serde_json
                 // But since we can't easily compile with serde_json here, we will just simulate it

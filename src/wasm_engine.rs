@@ -63,12 +63,6 @@ pub struct WasmSandboxEngine {
     calculator_module: Module,
 }
 
-impl Default for WasmSandboxEngine {
-    fn default() -> Self {
-        Self::new().unwrap_or_else(|e| panic!("Failed to initialize WasmSandboxEngine: {:?}", e))
-    }
-}
-
 impl WasmSandboxEngine {
     pub fn new() -> Result<Self> {
         let mut config = Config::new();

@@ -2,8 +2,8 @@ import { useStore } from '../store';
 import { TerminalSquare } from 'lucide-react';
 
 export function MonacoSettingsPanel() {
-  const settings = useStore(state => state.monacoSettings);
-  const updateMonacoSettings = useStore(state => state.updateMonacoSettings);
+  const settings = useStore((state) => state.monacoSettings);
+  const updateMonacoSettings = useStore((state) => state.updateMonacoSettings);
 
   return (
     <div className="flex flex-col gap-2 mt-4">
@@ -11,7 +11,6 @@ export function MonacoSettingsPanel() {
         <TerminalSquare size={12} /> Editor Settings
       </h4>
       <div className="bg-white/5 p-4 rounded-lg border border-white/5 flex flex-col gap-4">
-        
         {/* Font Size */}
         <div>
           <div className="flex justify-between items-center text-xs font-mono mb-1 text-muted-foreground">
@@ -39,7 +38,7 @@ export function MonacoSettingsPanel() {
           >
             <option value='"JetBrains Mono", monospace'>JetBrains Mono</option>
             <option value='"Fira Code", monospace'>Fira Code</option>
-            <option value='Consolas, monospace'>Consolas</option>
+            <option value="Consolas, monospace">Consolas</option>
           </select>
         </div>
 
@@ -60,7 +59,9 @@ export function MonacoSettingsPanel() {
         {/* Toggles */}
         <div className="flex flex-col gap-2 border-t border-white/5 pt-3">
           <label className="flex justify-between items-center cursor-pointer group">
-            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">Show Minimap</span>
+            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">
+              Show Minimap
+            </span>
             <input
               type="checkbox"
               checked={settings.minimap}
@@ -70,7 +71,9 @@ export function MonacoSettingsPanel() {
           </label>
 
           <label className="flex justify-between items-center cursor-pointer group">
-            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">Word Wrap</span>
+            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">
+              Word Wrap
+            </span>
             <input
               type="checkbox"
               checked={settings.wordWrap}
@@ -80,7 +83,9 @@ export function MonacoSettingsPanel() {
           </label>
 
           <label className="flex justify-between items-center cursor-pointer group">
-            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">Line Numbers</span>
+            <span className="text-xs font-mono text-muted-foreground group-hover:text-white transition-colors">
+              Line Numbers
+            </span>
             <input
               type="checkbox"
               checked={settings.lineNumbers}
@@ -89,7 +94,6 @@ export function MonacoSettingsPanel() {
             />
           </label>
         </div>
-
       </div>
     </div>
   );

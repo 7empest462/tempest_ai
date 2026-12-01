@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,19 +37,7 @@ impl AgentTool for RunBackgroundTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<RunBackgroundArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RunBackgroundArgs>(self)
     }
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
         let typed_args: RunBackgroundArgs =
@@ -98,7 +86,7 @@ impl AgentTool for RunBackgroundTool {
                     break;
                 }
                 if let Ok(mut l) = logs_clone1.lock() {
-                    l.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    l.push_str(&String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])));
                 }
             }
         });
@@ -112,7 +100,7 @@ impl AgentTool for RunBackgroundTool {
                     break;
                 }
                 if let Ok(mut l) = logs_clone2.lock() {
-                    l.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    l.push_str(&String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])));
                 }
             }
         });
@@ -146,19 +134,7 @@ impl AgentTool for ReadProcessLogsTool {
         "Reads the stdout and stderr of a background process using its process_id."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<ReadProcessLogsArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ReadProcessLogsArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -182,7 +158,10 @@ impl AgentTool for ReadProcessLogsTool {
                         .nth(max_len)
                         .map(|(i, _)| i)
                         .unwrap_or(0);
-                    Ok(format!("...[truncated]...\n{}", &log_text[safe_start..]))
+                    Ok(format!(
+                        "...[truncated]...\n{}",
+                        log_text.get(safe_start..).unwrap_or(&log_text)
+                    ))
                 } else {
                     Ok(log_text)
                 }
@@ -218,19 +197,7 @@ impl AgentTool for KillProcessTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<KillProcessArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<KillProcessArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -287,19 +254,7 @@ impl AgentTool for WatchDirectoryTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<WatchDirectoryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<WatchDirectoryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -321,7 +276,7 @@ impl AgentTool for WatchDirectoryTool {
             let mut watcher = match notify::recommended_watcher(tx) {
                 Ok(w) => w,
                 Err(e) => {
-                    eprintln!("Failed to initialize watcher: {}", e);
+                    tracing::error!("Failed to initialize watcher: {}", e);
                     return;
                 }
             };
@@ -330,7 +285,7 @@ impl AgentTool for WatchDirectoryTool {
                 std::path::Path::new(&path),
                 notify::RecursiveMode::Recursive,
             ) {
-                eprintln!("Failed to watch path {}: {}", path, e);
+                tracing::error!("Failed to watch path {}: {}", path, e);
                 return;
             }
 
@@ -355,7 +310,7 @@ impl AgentTool for WatchDirectoryTool {
                             last_trigger = std::time::Instant::now();
                         }
                     }
-                    Ok(Err(e)) => eprintln!("Watch error: {:?}", e),
+                    Ok(Err(e)) => tracing::warn!("Watch error: {:?}", e),
                     Err(_) => break,
                 }
             }
@@ -382,19 +337,7 @@ impl AgentTool for ListProcessesTool {
         "Lists running system processes with PID, name, CPU usage, and memory. Supports an optional filter."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<ListProcessesArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ListProcessesArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {

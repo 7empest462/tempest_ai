@@ -31,7 +31,7 @@ const getLanguageFromPath = (path: string): string => {
     txt: 'plaintext',
     cmake: 'cmake',
     sshconfig: 'properties',
-    "ssh-config": 'properties',
+    'ssh-config': 'properties',
     ssh: 'properties',
     asm: 'x86asm',
     s: 'x86asm',

@@ -2,6 +2,7 @@ use grep::regex::RegexMatcher;
 use grep::searcher::{Searcher, sinks::UTF8};
 use ignore::WalkBuilder;
 use miette::{IntoDiagnostic, Result};
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -33,14 +34,14 @@ pub fn run_grep(query: &str, path: &str) -> Result<Vec<String>> {
                     content.truncate(200);
                     content.push_str("...");
                 }
-                let mut locked_results = results_clone.lock().unwrap();
+                let mut locked_results = results_clone.lock().unwrap_or_else(|e| e.into_inner());
                 locked_results.push(format!("{}:{}:{}", path_str, lnum, content));
                 Ok(true)
             }),
         );
     }
 
-    let final_results = Arc::try_unwrap(results).unwrap().into_inner().unwrap();
+    let final_results = std::mem::take(&mut *results.lock().unwrap_or_else(|e| e.into_inner()));
     Ok(final_results)
 }
 
@@ -48,11 +49,11 @@ fn main() {
     match run_grep("meltdown", ".") {
         Ok(results) => {
             for r in results {
-                println!("{}", r);
+                let _ = writeln!(std::io::stdout(), "{}", r);
             }
         }
         Err(e) => {
-            eprintln!("Error: {:?}", e);
+            let _ = writeln!(std::io::stderr(), "Error: {:?}", e);
         }
     }
 }

@@ -2,14 +2,14 @@ use super::{AgentTool, ToolContext};
 use arborium::tree_sitter::{Language, Node, Parser, Query, QueryCursor};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use streaming_iterator::StreamingIterator;
 
 /// Detect the tree-sitter language from a file extension.
-fn language_for_extension(ext: &str) -> Option<Language> {
+pub(crate) fn language_for_extension(ext: &str) -> Option<Language> {
     let lower = ext.to_lowercase();
     let lang_name = match lower.as_str() {
         "rs" | "rust" => "rust",
@@ -17,6 +17,7 @@ fn language_for_extension(ext: &str) -> Option<Language> {
         "js" | "mjs" | "cjs" | "javascript" => "javascript",
         "ts" | "typescript" => "typescript",
         "tsx" => "tsx",
+        "jsx" => "jsx",
         "go" | "golang" => "go",
         "yaml" | "yml" => "yaml",
         "java" => "java",
@@ -55,8 +56,55 @@ fn language_for_extension(ext: &str) -> Option<Language> {
     arborium::get_language(lang_name)
 }
 
+/// Find the byte range of a structural AST symbol matching `target`.
+pub(crate) fn find_symbol_byte_range<'a>(
+    node: Node<'a>,
+    source: &'a [u8],
+    target: &str,
+) -> Option<(usize, usize)> {
+    let kind = node.kind();
+    let is_structural = matches!(
+        kind,
+        "function_item"
+            | "function_definition"
+            | "function_declaration"
+            | "struct_item"
+            | "class_definition"
+            | "class_declaration"
+            | "impl_item"
+            | "trait_item"
+            | "enum_item"
+            | "method_definition"
+            | "arrow_function"
+            | "mod_item"
+            | "interface_declaration"
+            | "type_alias_declaration"
+            | "const_item"
+            | "static_item"
+    );
+
+    if is_structural {
+        let name = node
+            .child_by_field_name("name")
+            .or_else(|| node.child_by_field_name("type"))
+            .map(|n| n.utf8_text(source).unwrap_or(""));
+
+        if name == Some(target) {
+            return Some((node.start_byte(), node.end_byte()));
+        }
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if let Some(result) = find_symbol_byte_range(child, source, target) {
+            return Some(result);
+        }
+    }
+    None
+}
+
 /// Recursively walk the AST and collect structural nodes (functions, structs, classes, etc.)
-fn collect_symbols(node: Node, source: &[u8], depth: usize, symbols: &mut Vec<String>) {
+pub(crate) fn collect_symbols(node: Node, source: &[u8], depth: usize, symbols: &mut Vec<String>) {
     let kind = node.kind();
 
     // Collect meaningful structural nodes
@@ -132,20 +180,7 @@ impl AgentTool for AstOutlineTool {
         "Parse a source file using tree-sitter and return a structural outline (functions, structs, classes, impls) with line numbers. Supports Rust, Python, JavaScript, TypeScript. Use this to understand code structure before editing."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<AstOutlineArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<AstOutlineArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -225,20 +260,7 @@ impl AgentTool for AstEditTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<AstEditArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<AstEditArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -275,65 +297,47 @@ impl AgentTool for AstEditTool {
             .parse(&source, None)
             .ok_or_else(|| miette!("Failed to parse file: {}", path_owned))?;
 
-        // Find the target symbol by walking the AST
-        fn find_symbol<'a>(
-            node: Node<'a>,
-            source: &'a [u8],
-            target: &str,
-        ) -> Option<(usize, usize)> {
-            let kind = node.kind();
-            let is_structural = matches!(
-                kind,
-                "function_item"
-                    | "function_definition"
-                    | "function_declaration"
-                    | "struct_item"
-                    | "class_definition"
-                    | "class_declaration"
-                    | "impl_item"
-                    | "trait_item"
-                    | "enum_item"
-                    | "method_definition"
-                    | "arrow_function"
-                    | "mod_item"
-                    | "interface_declaration"
-                    | "type_alias_declaration"
-                    | "const_item"
-                    | "static_item"
-            );
-
-            if is_structural {
-                let name = node
-                    .child_by_field_name("name")
-                    .or_else(|| node.child_by_field_name("type"))
-                    .map(|n| n.utf8_text(source).unwrap_or(""));
-
-                if name == Some(target) {
-                    return Some((node.start_byte(), node.end_byte()));
-                }
-            }
-
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                if let Some(result) = find_symbol(child, source, target) {
-                    return Some(result);
-                }
-            }
-            None
-        }
-
-        let (start_byte, end_byte) = find_symbol(tree.root_node(), source.as_bytes(), &target_name)
-            .ok_or_else(|| miette!("Symbol '{}' not found in {}. Use `ast_outline` first to see available symbols.", target_name, path_owned))?;
+        let (start_byte, end_byte) = find_symbol_byte_range(
+            tree.root_node(),
+            source.as_bytes(),
+            &target_name,
+        )
+        .ok_or_else(|| {
+            miette!(
+                "Symbol '{}' not found in {}. Use `ast_outline` first to see available symbols.",
+                target_name,
+                path_owned
+            )
+        })?;
 
         // Perform the replacement
+        let before = source.get(..start_byte).ok_or_else(|| {
+            miette!(
+                "Invalid symbol start offset {} in {}",
+                start_byte,
+                path_owned
+            )
+        })?;
+        let old_segment = source.get(start_byte..end_byte).ok_or_else(|| {
+            miette!(
+                "Invalid symbol range {}..{} in {}",
+                start_byte,
+                end_byte,
+                path_owned
+            )
+        })?;
+        let after = source
+            .get(end_byte..)
+            .ok_or_else(|| miette!("Invalid symbol end offset {} in {}", end_byte, path_owned))?;
+
         let mut result = String::with_capacity(source.len());
-        result.push_str(&source[..start_byte]);
+        result.push_str(before);
         result.push_str(&new_content);
-        result.push_str(&source[end_byte..]);
+        result.push_str(after);
 
         std::fs::write(&path_owned, &result).map_err(|e| miette!("Failed to write file: {}", e))?;
 
-        let old_lines = source[start_byte..end_byte].lines().count();
+        let old_lines = old_segment.lines().count();
         let new_lines = new_content.lines().count();
 
         Ok(format!(
@@ -372,20 +376,7 @@ EXAMPLES (for Rust `rs`):
 NOTE: You MUST use a valid tree-sitter S-expression query. Only matches the specific language extension."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<AstQueryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<AstQueryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -448,7 +439,10 @@ NOTE: You MUST use a valid tree-sitter S-expression query. Only matches the spec
                 for capture in m.captures {
                     let start = capture.node.start_position();
                     let end = capture.node.end_position();
-                    let text = &source[capture.node.start_byte()..capture.node.end_byte()];
+                    let Some(text) = source.get(capture.node.start_byte()..capture.node.end_byte())
+                    else {
+                        continue;
+                    };
                     let snippet = text.lines().take(5).collect::<Vec<_>>().join("\n");
                     let suffix = if text.lines().count() > 5 {
                         "\n..."

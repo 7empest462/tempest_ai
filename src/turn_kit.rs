@@ -21,6 +21,7 @@ pub struct TempestTurnDecomposer {
     pub executing_duration_ms: u64,
     pub verifying_duration_ms: u64,
     pub kv_cache_hit_pct: Option<f32>,
+    pub modified_files: Vec<String>,
 }
 
 impl Default for TempestTurnDecomposer {
@@ -39,6 +40,7 @@ impl TempestTurnDecomposer {
             executing_duration_ms: 0,
             verifying_duration_ms: 0,
             kv_cache_hit_pct: None,
+            modified_files: Vec::new(),
         }
     }
 
@@ -69,9 +71,10 @@ impl TempestTurnDecomposer {
 
     pub fn transition_phase(&mut self, next: TurnPhase) -> &'static str {
         if !self.is_valid_transition(&self.current_phase, &next) {
-            eprintln!(
+            tracing::warn!(
                 "🌪️ [SKELEGENT TURN-KIT] [GUARDRAIL WARNING]: Invalid phase transition from {:?} to {:?}",
-                self.current_phase, next
+                self.current_phase,
+                next
             );
         }
 

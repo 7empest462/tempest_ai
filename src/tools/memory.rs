@@ -2,7 +2,7 @@ use super::{AgentTool, ToolContext};
 use crate::memory::MemoryStore;
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -15,6 +15,24 @@ pub struct StoreMemoryArgs {
     pub fact: String,
     /// Optional search tags.
     pub tags: Option<Vec<String>>,
+}
+
+/// Queries `memory_store` and formats matching memories or `empty_msg`.
+pub(crate) fn format_memory_recall_results(
+    memory_store: &Mutex<MemoryStore>,
+    query: &str,
+    empty_msg: &str,
+    header: &str,
+) -> Result<String> {
+    let memories = memory_store.lock().recall(query)?;
+    if memories.is_empty() {
+        return Ok(empty_msg.to_string());
+    }
+    let mut out = String::from(header);
+    for (i, (topic, content)) in memories.iter().enumerate() {
+        out.push_str(&format!("{}. [Topic: {}] {}\n", i + 1, topic, content));
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -42,20 +60,7 @@ impl AgentTool for StoreMemoryTool {
         "Stores an important fact in long-term memory for later recall across sessions."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<StoreMemoryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<StoreMemoryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -87,36 +92,18 @@ impl AgentTool for RecallMemoryTool {
         "Searches long-term memory for relevant facts based on keywords."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<RecallMemoryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RecallMemoryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
         let typed_args: RecallMemoryArgs =
             serde_json::from_value(args.clone()).into_diagnostic()?;
-        let memories = self.memory_store.lock().recall(&typed_args.query)?;
-
-        if memories.is_empty() {
-            Ok("No matching memories found.".to_string())
-        } else {
-            let mut out = String::from("Relevant memories discovered:\n");
-            for (i, (topic, content)) in memories.iter().enumerate() {
-                out.push_str(&format!("{}. [Topic: {}] {}\n", i + 1, topic, content));
-            }
-            Ok(out)
-        }
+        format_memory_recall_results(
+            &self.memory_store,
+            &typed_args.query,
+            "No matching memories found.",
+            "Relevant memories discovered:\n",
+        )
     }
 }
 
@@ -139,35 +126,17 @@ impl AgentTool for MemorySearchTool {
         "Performs a global search across all stored memories and facts."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<RecallMemoryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RecallMemoryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
         let typed_args: RecallMemoryArgs =
             serde_json::from_value(args.clone()).into_diagnostic()?;
-        let memories = self.memory_store.lock().recall(&typed_args.query)?;
-
-        if memories.is_empty() {
-            Ok("No matching memories found in search.".to_string())
-        } else {
-            let mut out = String::from("Global memory search results:\n");
-            for (i, (topic, content)) in memories.iter().enumerate() {
-                out.push_str(&format!("{}. [Topic: {}] {}\n", i + 1, topic, content));
-            }
-            Ok(out)
-        }
+        format_memory_recall_results(
+            &self.memory_store,
+            &typed_args.query,
+            "No matching memories found in search.",
+            "Global memory search results:\n",
+        )
     }
 }

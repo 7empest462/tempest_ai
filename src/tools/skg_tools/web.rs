@@ -7,6 +7,11 @@ use skg_tool::{ToolCallContext, ToolError};
 use skg_tool_macro::skg_tool;
 use std::collections::HashMap;
 
+fn parse_selector(css: &str) -> Result<scraper::Selector, ToolError> {
+    scraper::Selector::parse(css)
+        .map_err(|e| ToolError::ExecutionFailed(format!("Invalid CSS selector '{}': {:?}", css, e)))
+}
+
 // ── search_web ─────────────────────────────────────────────────────────────────
 
 #[skg_tool(
@@ -34,9 +39,9 @@ pub async fn search_web(
         .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read response: {}", e)))?;
 
     let document = scraper::Html::parse_document(&res);
-    let tr_selector = scraper::Selector::parse("tr").unwrap();
-    let a_selector = scraper::Selector::parse("a.result-link").unwrap();
-    let snippet_selector = scraper::Selector::parse("td.result-snippet").unwrap();
+    let tr_selector = parse_selector("tr")?;
+    let a_selector = parse_selector("a.result-link")?;
+    let snippet_selector = parse_selector("td.result-snippet")?;
 
     let mut results = String::new();
     let mut current_title = String::new();
@@ -47,17 +52,10 @@ pub async fn search_web(
             current_title = a.text().collect::<Vec<_>>().join(" ").trim().to_string();
             current_url = a.value().attr("href").unwrap_or("").to_string();
 
-            if current_url.contains("uddg?u=") {
-                if let Some(idx) = current_url.find("uddg?u=") {
-                    let extracted = &current_url[idx + 7..];
-                    let clean = if let Some(end_idx) = extracted.find('&') {
-                        &extracted[..end_idx]
-                    } else {
-                        extracted
-                    };
-                    if let Ok(decoded) = urlencoding::decode(clean) {
-                        current_url = decoded.to_string();
-                    }
+            if let Some((_, extracted)) = current_url.split_once("uddg?u=") {
+                let clean = extracted.split('&').next().unwrap_or(extracted);
+                if let Ok(decoded) = urlencoding::decode(clean) {
+                    current_url = decoded.to_string();
                 }
             } else if current_url.starts_with("//") {
                 current_url = format!("https:{}", current_url);
@@ -331,9 +329,9 @@ pub async fn get_stock_price(
         .map_err(|e| ToolError::ExecutionFailed(format!("Failed reading response: {}", e)))?;
     let document = scraper::Html::parse_document(&content);
 
-    let items_selector = scraper::Selector::parse("div.gyFHrc").unwrap();
-    let desc_selector = scraper::Selector::parse("div.mfs7Fc").unwrap();
-    let value_selector = scraper::Selector::parse("div.P6K39c").unwrap();
+    let items_selector = parse_selector("div.gyFHrc")?;
+    let desc_selector = parse_selector("div.mfs7Fc")?;
+    let value_selector = parse_selector("div.P6K39c")?;
 
     let mut results = Vec::new();
 

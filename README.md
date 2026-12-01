@@ -1,4 +1,4 @@
-# 🌪️ Tempest AI `v0.3.7` — "Command Center"
+# 🌪️ Tempest AI `v0.3.9` — "Command Center"
 
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-blue?style=for-the-badge&logo=github)](https://github.com/7empest462/tempest_ai/releases/latest)
 
@@ -12,7 +12,10 @@
 
 **The Hardware-Aware, Local-Inference Autonomous Engineer.**
 
-Tempest AI is a high-performance, Rust-based autonomous agent designed to be your local "Principal Engineer." The latest **v0.3.7** release introduces:
+Tempest AI is a high-performance, Rust-based autonomous agent designed to be your local "Principal Engineer." The **v0.3.9** release builds on the Command Center architecture with:
+- **🎮 Game Master & Social Memory**: Real-time game-engine pairing (`src/game_master/`) with NPC social memory, moral dilemmas, player telemetry, and an interactive Web Command Center panel (`GameMasterPanel`).
+- **💥 AST Blast Radius & Custom Model Builder**: Tree-sitter workspace impact analysis (`/blast-radius`, `BlastRadiusModal`) and custom Ollama Modelfile creation with LoRA adapters and RAG ingestion (`/create-model`, `ModelBuilderModal`).
+- **🛡️ Overwatch & Modular Core**: Dedicated `src/overwatch/` schema and runtime guards, modularized `agent`, `inference`, `nexus`, `tui`, and `ai_bridge` subsystems, plus consolidated integration tests (`tests/integration/`) and `pprof` flamegraph benchmarking (`benches/tool_performance.rs`).
 - **🎨 WebGPU Neon Vortex Dashboard**: Hardware-accelerated fluid-neon visual animations directly in your browser or editor sidebar via WebGPU/WebGL auto-negotiation, built-in panic boundaries, and background layout safety.
 - **⚡ Sandboxed WASM Compiler Caching**: Zero-overhead execution of local WASM tools via Wasmtime compiler caching and direct instantiation, bypassing expensive runtime Linker allocations.
 - **🛡️ Physical RAM Guards & Safety Nets**: Dynamic 90% physical VRAM checks, localized process-level CPU/RAM metrics monitoring, and destructive file override protection guards to shield your workspace.
@@ -109,10 +112,12 @@ Tempest supports six inference backends, selectable at launch:
 ```
 
 ### Key Subsystems
-- **Agent Orchestration** (`src/agent.rs`): State machine driving the turn lifecycle — Thinking → PendingTools → ExecutingTools → Done
-- **Nexus WebSocket Engine** (`src/nexus.rs`): Real-time bridge serving the Web Command Center — telemetry, file I/O, PTY terminal, and code search over a single WebSocket connection
-- **Inference Backends** (`src/inference.rs`): Unified trait abstracting MLX, Ollama, and AI Bridge
-- **Tool System** (`src/tools/`): Extensible tool registry with parallel execution and automatic checkpointing
+- **Agent Orchestration** (`src/agent/`): State machine driving the turn lifecycle — Thinking → PendingTools → ExecutingTools → Done
+- **Nexus WebSocket Engine** (`src/nexus/`): Real-time bridge serving the Web Command Center — telemetry, file I/O, PTY terminal, code search, and Game Master streams over WebSocket
+- **Inference Backends** (`src/inference/`, `src/ai_bridge/`): Unified abstraction across MLX, Ollama, Kalosm, LM Studio, and Google Gemini
+- **Overwatch Guards** (`src/overwatch/`): Schema-driven runtime safety guards and execution constraints
+- **Game Master** (`src/game_master/`): Game-engine director, NPC social memory, moral dilemmas, and player telemetry integration
+- **Tool System** (`src/tools/`): Extensible tool registry with parallel execution, AST blast-radius analysis, custom model creation, and automatic checkpointing
 - **Sentinel Guards** (`src/sentinel.rs`): Runtime safety — loop detection, context pressure, hallucination checks
 - **Context Manager** (`src/context_manager.rs`): Token-aware history compaction via sub-model summarization
 - **Checkpoint System** (`src/checkpoint.rs`): Reversible file-change batches with diff preview and `/undo` support
@@ -175,29 +180,43 @@ Open **`http://localhost:8080`** in your browser after launching with `./tempest
 
 Tempest AI reads settings from a local `config.toml`. To keep your personal settings private and make onboarding easy for new users, the repository includes a `config.example.toml` you can copy and customize locally. The repository’s `.gitignore` excludes `config.toml` by default.
 
-1) Create your local config from the example
+1. Create your local config from the example:
+```bash
+cp config.example.toml config.toml
+```
+
+2. Run the test suite:
+```bash
+cargo test
+```
 
 ## 📦 Project Structure
 
 ```
 tempest_ai/
-├── src/                  # Rust core — agent, inference, tools, nexus
-│   ├── agent.rs          # Orchestration state machine
-│   ├── inference.rs      # Backend abstraction (MLX, Ollama, Bridge)
-│   ├── nexus.rs          # WebSocket engine (telemetry, PTY, file I/O)
-│   ├── tools/            # Tool implementations
+├── src/                  # Rust core — agent, inference, tools, nexus, TUI
+│   ├── agent/            # Orchestration state machine & planner/executor
+│   ├── inference/        # Backend abstraction (MLX, Ollama, Kalosm, Bridge)
+│   ├── nexus/            # WebSocket engine (telemetry, PTY, file I/O, Game Master)
+│   ├── tui/              # Cyber-Orchestrator terminal dashboard
+│   ├── overwatch/        # Schema & runtime safety guards
+│   ├── game_master/      # Game Master director, social memory & dilemmas
+│   ├── tools/            # Native & SKG tool implementations
 │   ├── sentinel.rs       # Runtime safety guards
 │   ├── checkpoint.rs     # Reversible file changes
 │   └── mcp.rs            # MCP client integration
+├── tests/integration/    # Consolidated integration test suite
+├── benches/              # Criterion + pprof flamegraph benchmarks
 ├── tempest-wasm/         # WASM crate (wasm-bindgen dashboard)
-├── tempest-web/          # Vite + TypeScript frontend
-│   ├── src/main.ts       # xterm.js, search, editor, chat logic
-│   ├── src/style.css     # Glassmorphic design system
-│   └── index.html        # Command Center layout
+├── tempest-web/          # React + Vite + TypeScript Web Command Center
+│   ├── src/App.tsx       # Command Center layout & routing
+│   ├── src/components/   # Chat, Monaco editor, PTY, BlastRadius, GameMaster UI
+│   ├── src/hooks/        # Nexus WebSocket hooks
+│   └── src/store.ts      # Zustand application state
 ├── vscode-tempest/       # VS Code extension (Vue 3)
 ├── tempest.sh            # Unified build/launch orchestrator
-├── config.toml           # Model routing and sampling defaults
-└── MANUAL.md             # TUI keyboard shortcuts reference
+├── config.example.toml   # Example configuration template
+└── MANUAL.md             # TUI keyboard shortcuts & slash-command reference
 ```
 
 ---

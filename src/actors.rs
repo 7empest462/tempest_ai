@@ -42,8 +42,7 @@ impl Actor for TelemetryActor {
         let networks = Networks::new_with_refreshed_list();
         let components = Components::new_with_refreshed_list();
         let vram_re =
-            Regex::new(r#""(?:Alloc|In use) system memory(?:\s*\(driver\))?"\s*=\s*(\d+)"#)
-                .unwrap();
+            Regex::new(r#""(?:Alloc|In use) system memory(?:\s*\(driver\))?"\s*=\s*(\d+)"#)?;
 
         // Spawn a periodic tick timer that triggers Tick messages to this actor
         let myself_clone = myself.clone();
@@ -75,196 +74,181 @@ impl Actor for TelemetryActor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
-            TelemetryMessage::Tick => {
-                state.sys.refresh_all();
-                state.networks.refresh(true);
-                state.components.refresh(true);
+            TelemetryMessage::Tick => handle_telemetry_tick(state).await,
+            TelemetryMessage::GetLatestTelemetry(tx) => {
+                let _ = tx.send(state.last_update.clone());
+            }
+        }
+        Ok(())
+    }
+}
 
-                let mut ollama_mem_bytes: u64 = 0;
-                let mut tempest_mem_bytes: u64 = 0;
-                let mut lmstudio_mem_bytes: u64 = 0;
-                let self_pid = std::process::id() as i32;
-                for process in state.sys.processes().values() {
-                    let name = process.name().to_string_lossy().to_lowercase();
-                    let exe = process
-                        .exe()
-                        .map(|p| p.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-                    let pid = process.pid().as_u32() as i32;
+struct TelemetryReportStats {
+    avg_cpu: f32,
+    cpu_count: usize,
+    total_mb: u64,
+    used_mb: u64,
+    active_mb: u64,
+    wired_mb: u64,
+    cache_mb: u64,
+    free_mb: u64,
+    mem_perc: f32,
+    ai_ram_mb: u64,
+    engine_label: &'static str,
+    gpu_load: i32,
+    gpu_freq_str: String,
+    ane_power_str: String,
+    used_swap: u64,
+    total_swap: u64,
+    swap_perc: f32,
+    total_rx: u64,
+    total_tx: u64,
+    avg_temp: f32,
+    max_temp: f32,
+    proc_count: usize,
+    uptime: u64,
+}
 
-                    let mut mem = process.memory();
-                    #[cfg(target_os = "macos")]
-                    {
-                        if let Some(meta) = tempest_monitor::macos_helper::get_process_metadata(pid)
-                        {
-                            mem += meta.compressed;
-                        }
-                    }
+fn collect_process_memory_bytes(sys: &System) -> (u64, u64, u64) {
+    let mut tempest_mem_bytes: u64 = 0;
+    let mut ollama_mem_bytes: u64 = 0;
+    let mut lmstudio_mem_bytes: u64 = 0;
+    let self_pid = std::process::id() as i32;
 
-                    if name.contains("tempest_ai") || name.contains("tempest-ai") || pid == self_pid
-                    {
-                        tempest_mem_bytes += mem;
-                    } else if name.contains("ollama")
-                        || name.contains("llama-server")
-                        || name.contains("llama_server")
-                    {
-                        ollama_mem_bytes += mem;
-                    } else if name.contains("lm studio")
-                        || name.contains("lmstudio")
-                        || exe.contains(".lmstudio")
-                    {
-                        lmstudio_mem_bytes += mem;
-                    }
+    for process in sys.processes().values() {
+        let name = process.name().to_string_lossy().to_lowercase();
+        let exe = process
+            .exe()
+            .map(|p| p.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let pid = process.pid().as_u32() as i32;
+
+        let mut mem = process.memory();
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(meta) = tempest_monitor::macos_helper::get_process_metadata(pid) {
+                mem += meta.compressed;
+            }
+        }
+
+        if name.contains("tempest_ai") || name.contains("tempest-ai") || pid == self_pid {
+            tempest_mem_bytes += mem;
+        } else if name.contains("ollama")
+            || name.contains("llama-server")
+            || name.contains("llama_server")
+        {
+            ollama_mem_bytes += mem;
+        } else if name.contains("lm studio")
+            || name.contains("lmstudio")
+            || exe.contains(".lmstudio")
+        {
+            lmstudio_mem_bytes += mem;
+        }
+    }
+
+    (tempest_mem_bytes, ollama_mem_bytes, lmstudio_mem_bytes)
+}
+
+fn compute_ai_ram_and_label(
+    state: &TelemetryState,
+    tempest_mem_bytes: u64,
+    ollama_mem_bytes: u64,
+    lmstudio_mem_bytes: u64,
+) -> (u64, &'static str) {
+    let ai_ram_mb = match state.mode {
+        crate::inference::AgentMode::MLX => {
+            #[cfg(target_os = "macos")]
+            let vram_mb: u64 = {
+                if let Ok(output) = std::process::Command::new("ioreg")
+                    .args(["-r", "-d", "1", "-c", "AGXAccelerator"])
+                    .output()
+                {
+                    let s = String::from_utf8_lossy(&output.stdout);
+                    state
+                        .vram_re
+                        .captures_iter(&s)
+                        .filter_map(|caps| caps.get(1))
+                        .map(|m| m.as_str().parse::<u64>().unwrap_or(0) / 1024 / 1024)
+                        .sum()
+                } else {
+                    0
                 }
+            };
+            #[cfg(not(target_os = "macos"))]
+            let vram_mb: u64 = 0;
+            (tempest_mem_bytes / 1024 / 1024) + vram_mb
+        }
+        crate::inference::AgentMode::Ollama => (ollama_mem_bytes + tempest_mem_bytes) / 1024 / 1024,
+        crate::inference::AgentMode::Bridge => tempest_mem_bytes / 1024 / 1024,
+        crate::inference::AgentMode::LMStudio => {
+            (lmstudio_mem_bytes + tempest_mem_bytes) / 1024 / 1024
+        }
+        crate::inference::AgentMode::Gemini => tempest_mem_bytes / 1024 / 1024,
+        crate::inference::AgentMode::Kalosm => tempest_mem_bytes / 1024 / 1024,
+    };
 
-                #[cfg(target_os = "macos")]
-                let mac_gpu = tempest_monitor::macos_helper::get_macos_gpu_info(false);
+    let engine_label = match state.mode {
+        crate::inference::AgentMode::MLX => "(Native Engine)",
+        crate::inference::AgentMode::Ollama => "(Ollama)",
+        crate::inference::AgentMode::Bridge => "(Bridge)",
+        crate::inference::AgentMode::LMStudio => "(LM Studio)",
+        crate::inference::AgentMode::Gemini => "(Google Gemini)",
+        crate::inference::AgentMode::Kalosm => "(Kalosm Native)",
+    };
 
-                let ai_ram_mb = match state.mode {
-                    crate::inference::AgentMode::MLX => {
-                        #[cfg(target_os = "macos")]
-                        let vram_mb: u64 = {
-                            if let Ok(output) = std::process::Command::new("ioreg")
-                                .args(["-r", "-d", "1", "-c", "AGXAccelerator"])
-                                .output()
-                            {
-                                let s = String::from_utf8_lossy(&output.stdout);
-                                state
-                                    .vram_re
-                                    .captures_iter(&s)
-                                    .filter_map(|caps| caps.get(1))
-                                    .map(|m| m.as_str().parse::<u64>().unwrap_or(0) / 1024 / 1024)
-                                    .sum()
-                            } else {
-                                0
-                            }
-                        };
-                        #[cfg(not(target_os = "macos"))]
-                        let vram_mb: u64 = 0;
-                        (tempest_mem_bytes / 1024 / 1024) + vram_mb
-                    }
-                    crate::inference::AgentMode::Ollama => {
-                        (ollama_mem_bytes + tempest_mem_bytes) / 1024 / 1024
-                    }
-                    crate::inference::AgentMode::Bridge => tempest_mem_bytes / 1024 / 1024,
-                    crate::inference::AgentMode::LMStudio => {
-                        (lmstudio_mem_bytes + tempest_mem_bytes) / 1024 / 1024
-                    }
-                    crate::inference::AgentMode::Gemini => tempest_mem_bytes / 1024 / 1024,
-                    crate::inference::AgentMode::Kalosm => tempest_mem_bytes / 1024 / 1024,
-                };
+    (ai_ram_mb, engine_label)
+}
 
-                let engine_label = match state.mode {
-                    crate::inference::AgentMode::MLX => "(Native Engine)",
-                    crate::inference::AgentMode::Ollama => "(Ollama)",
-                    crate::inference::AgentMode::Bridge => "(Bridge)",
-                    crate::inference::AgentMode::LMStudio => "(LM Studio)",
-                    crate::inference::AgentMode::Gemini => "(Google Gemini)",
-                    crate::inference::AgentMode::Kalosm => "(Kalosm Native)",
-                };
+fn collect_network_and_thermal_stats(
+    networks: &Networks,
+    components: &Components,
+) -> (u64, u64, f32, f32) {
+    let mut total_rx = 0;
+    let mut total_tx = 0;
+    for (interface_name, data) in networks {
+        if interface_name.starts_with("en")
+            || interface_name.starts_with("eth")
+            || interface_name.starts_with("wlan")
+        {
+            total_rx += data.received();
+            total_tx += data.transmitted();
+        }
+    }
 
-                #[cfg(target_os = "macos")]
-                let gpu_load = mac_gpu.usage_pct as i32;
-                #[cfg(target_os = "linux")]
-                let gpu_load = crate::hardware::get_linux_gpu_usage();
-                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-                let gpu_load = 0;
+    let mut max_temp = 0.0;
+    let mut sum_temp = 0.0;
+    let mut count_temp = 0;
+    for comp in components {
+        if let Some(mut temp) = comp.temperature().filter(|&t| t > 0.0) {
+            if temp > 500.0 {
+                temp /= 1000.0;
+            }
+            if temp > 150.0 {
+                continue;
+            }
+            if temp > max_temp {
+                max_temp = temp;
+            }
+            sum_temp += temp;
+            count_temp += 1;
+        }
+    }
+    let avg_temp = if count_temp > 0 {
+        sum_temp / count_temp as f32
+    } else {
+        0.0
+    };
 
-                let cpus = state.sys.cpus();
-                let mut total_cpu = 0.0;
-                for cpu in cpus {
-                    total_cpu += cpu.cpu_usage();
-                }
-                let avg_cpu = if !cpus.is_empty() {
-                    total_cpu / cpus.len() as f32
-                } else {
-                    0.0
-                };
+    (total_rx, total_tx, avg_temp, max_temp)
+}
 
-                let mem_seg = tempest_monitor::system_helper::get_memory_segments(&state.sys);
-                let total_mb = mem_seg.total / 1024 / 1024;
-                let used_mb = (mem_seg.active + mem_seg.wired) / 1024 / 1024;
-                let active_mb = mem_seg.active / 1024 / 1024;
-                let wired_mb = mem_seg.wired / 1024 / 1024;
-                let cache_mb = mem_seg.cache / 1024 / 1024;
-                let free_mb = mem_seg.free / 1024 / 1024;
+fn format_telemetry_report(stats: &TelemetryReportStats) -> String {
+    let hours = stats.uptime / 3600;
+    let minutes = (stats.uptime % 3600) / 60;
+    let secs = stats.uptime % 60;
 
-                let mem_perc = if mem_seg.total > 0 {
-                    ((mem_seg.active + mem_seg.wired) as f32 / mem_seg.total as f32) * 100.0
-                } else {
-                    0.0
-                };
-
-                let used_swap = state.sys.used_swap() / 1024 / 1024;
-                let total_swap = state.sys.total_swap() / 1024 / 1024;
-                let swap_perc = if total_swap > 0 {
-                    (used_swap as f32 / total_swap as f32) * 100.0
-                } else {
-                    0.0
-                };
-
-                let mut total_rx = 0;
-                let mut total_tx = 0;
-                for (interface_name, data) in &state.networks {
-                    if interface_name.starts_with("en")
-                        || interface_name.starts_with("eth")
-                        || interface_name.starts_with("wlan")
-                    {
-                        total_rx += data.received();
-                        total_tx += data.transmitted();
-                    }
-                }
-
-                let mut max_temp = 0.0;
-                let mut sum_temp = 0.0;
-                let mut count_temp = 0;
-                for comp in &state.components {
-                    if let Some(mut temp) = comp.temperature().filter(|&t| t > 0.0) {
-                        if temp > 500.0 {
-                            temp /= 1000.0;
-                        }
-                        if temp > 150.0 {
-                            continue;
-                        }
-                        if temp > max_temp {
-                            max_temp = temp;
-                        }
-                        sum_temp += temp;
-                        count_temp += 1;
-                    }
-                }
-                let avg_temp = if count_temp > 0 {
-                    sum_temp / count_temp as f32
-                } else {
-                    0.0
-                };
-
-                let uptime = System::uptime();
-                let hours = uptime / 3600;
-                let minutes = (uptime % 3600) / 60;
-                let secs = uptime % 60;
-                let proc_count = state.sys.processes().len();
-
-                #[cfg(target_os = "macos")]
-                let gpu_freq_str = if let Some(f) = mac_gpu.gpu_freq_mhz {
-                    format!(" @ {:.0} MHz", f)
-                } else {
-                    "".to_string()
-                };
-                #[cfg(not(target_os = "macos"))]
-                let gpu_freq_str = "".to_string();
-
-                #[cfg(target_os = "macos")]
-                let ane_power_str = if let Some(p) = mac_gpu.ane_power_mw {
-                    format!("\n\n🧠 ANE POWER      : {:.0} mW (Neural Engine)", p)
-                } else {
-                    "".to_string()
-                };
-                #[cfg(not(target_os = "macos"))]
-                let ane_power_str = "".to_string();
-
-                let mut update_str = format!(
-                    "🔥 CPU LOAD       : {:.1}% ({} Cores)
+    let mut update_str = format!(
+        "🔥 CPU LOAD       : {:.1}% ({} Cores)
 
 🚀 MEMORY ALLOC   : {}/{} MB ({:.1}%) [Active: {}MB, Wired: {}MB, Cache: {}MB, Free: {}MB]
 
@@ -283,67 +267,150 @@ impl Actor for TelemetryActor {
 ⚙️ ACTIVE PROCS   : {}
 
 ⏱️ CORE UPTIME    : {}h {}m {}s",
-                    avg_cpu,
-                    cpus.len(),
-                    used_mb,
-                    total_mb,
-                    mem_perc,
-                    active_mb,
-                    wired_mb,
-                    cache_mb,
-                    free_mb,
-                    ai_ram_mb,
-                    engine_label,
-                    gpu_load,
-                    gpu_freq_str,
-                    ane_power_str,
-                    used_swap,
-                    total_swap,
-                    swap_perc,
-                    total_rx,
-                    total_tx,
-                    avg_temp,
-                    max_temp,
-                    proc_count,
-                    hours,
-                    minutes,
-                    secs
-                );
+        stats.avg_cpu,
+        stats.cpu_count,
+        stats.used_mb,
+        stats.total_mb,
+        stats.mem_perc,
+        stats.active_mb,
+        stats.wired_mb,
+        stats.cache_mb,
+        stats.free_mb,
+        stats.ai_ram_mb,
+        stats.engine_label,
+        stats.gpu_load,
+        stats.gpu_freq_str,
+        stats.ane_power_str,
+        stats.used_swap,
+        stats.total_swap,
+        stats.swap_perc,
+        stats.total_rx,
+        stats.total_tx,
+        stats.avg_temp,
+        stats.max_temp,
+        stats.proc_count,
+        hours,
+        minutes,
+        secs
+    );
 
-                #[cfg(target_os = "linux")]
-                if tempest_monitor::linux_helper::is_steamos() {
-                    update_str.push_str("\n\n🩺 STEAMOS CHECK : MATCHED");
-                }
-                update_str.push_str("\n\n----------------------------------");
-
-                state.last_update = update_str.clone();
-
-                let _ = state
-                    .agent_tx
-                    .send(crate::tui::AgentEvent::SystemUpdate(update_str.clone()))
-                    .await;
-
-                let _ = state
-                    .agent_tx
-                    .send(crate::tui::AgentEvent::TelemetryMetrics {
-                        cpu: Some((avg_cpu * 100.0) as u64),
-                        gpu: Some(gpu_load as u64 * 100),
-                        ram: Some(mem_perc as u64),
-                        tps: None,
-                    })
-                    .await;
-
-                {
-                    let mut lock = state.shared_telemetry.lock();
-                    *lock = update_str;
-                }
-            }
-            TelemetryMessage::GetLatestTelemetry(tx) => {
-                let _ = tx.send(state.last_update.clone());
-            }
-        }
-        Ok(())
+    #[cfg(target_os = "linux")]
+    if tempest_monitor::linux_helper::is_steamos() {
+        update_str.push_str("\n\n🩺 STEAMOS CHECK : MATCHED");
     }
+    update_str.push_str("\n\n----------------------------------");
+    update_str
+}
+
+async fn handle_telemetry_tick(state: &mut TelemetryState) {
+    state.sys.refresh_all();
+    state.networks.refresh(true);
+    state.components.refresh(true);
+
+    let (tempest_mem_bytes, ollama_mem_bytes, lmstudio_mem_bytes) =
+        collect_process_memory_bytes(&state.sys);
+
+    #[cfg(target_os = "macos")]
+    let mac_gpu = tempest_monitor::macos_helper::get_macos_gpu_info(false);
+
+    let (ai_ram_mb, engine_label) = compute_ai_ram_and_label(
+        state,
+        tempest_mem_bytes,
+        ollama_mem_bytes,
+        lmstudio_mem_bytes,
+    );
+
+    #[cfg(target_os = "macos")]
+    let gpu_load = mac_gpu.usage_pct as i32;
+    #[cfg(target_os = "linux")]
+    let gpu_load = crate::hardware::get_linux_gpu_usage();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let gpu_load = 0;
+
+    let cpus = state.sys.cpus();
+    let total_cpu: f32 = cpus.iter().map(|cpu| cpu.cpu_usage()).sum();
+    let avg_cpu = if !cpus.is_empty() {
+        total_cpu / cpus.len() as f32
+    } else {
+        0.0
+    };
+
+    let mem_seg = tempest_monitor::system_helper::get_memory_segments(&state.sys);
+    let mem_perc = if mem_seg.total > 0 {
+        ((mem_seg.active + mem_seg.wired) as f32 / mem_seg.total as f32) * 100.0
+    } else {
+        0.0
+    };
+    let used_swap = state.sys.used_swap() / 1024 / 1024;
+    let total_swap = state.sys.total_swap() / 1024 / 1024;
+    let swap_perc = if total_swap > 0 {
+        (used_swap as f32 / total_swap as f32) * 100.0
+    } else {
+        0.0
+    };
+
+    let (total_rx, total_tx, avg_temp, max_temp) =
+        collect_network_and_thermal_stats(&state.networks, &state.components);
+
+    #[cfg(target_os = "macos")]
+    let gpu_freq_str = mac_gpu
+        .gpu_freq_mhz
+        .map_or_else(String::new, |f| format!(" @ {:.0} MHz", f));
+    #[cfg(not(target_os = "macos"))]
+    let gpu_freq_str = String::new();
+
+    #[cfg(target_os = "macos")]
+    let ane_power_str = mac_gpu.ane_power_mw.map_or_else(String::new, |p| {
+        format!("\n\n🧠 ANE POWER      : {:.0} mW (Neural Engine)", p)
+    });
+    #[cfg(not(target_os = "macos"))]
+    let ane_power_str = String::new();
+
+    let stats = TelemetryReportStats {
+        avg_cpu,
+        cpu_count: cpus.len(),
+        total_mb: mem_seg.total / 1024 / 1024,
+        used_mb: (mem_seg.active + mem_seg.wired) / 1024 / 1024,
+        active_mb: mem_seg.active / 1024 / 1024,
+        wired_mb: mem_seg.wired / 1024 / 1024,
+        cache_mb: mem_seg.cache / 1024 / 1024,
+        free_mb: mem_seg.free / 1024 / 1024,
+        mem_perc,
+        ai_ram_mb,
+        engine_label,
+        gpu_load,
+        gpu_freq_str,
+        ane_power_str,
+        used_swap,
+        total_swap,
+        swap_perc,
+        total_rx,
+        total_tx,
+        avg_temp,
+        max_temp,
+        proc_count: state.sys.processes().len(),
+        uptime: System::uptime(),
+    };
+
+    let update_str = format_telemetry_report(&stats);
+    state.last_update = update_str.clone();
+
+    let _ = state
+        .agent_tx
+        .send(crate::tui::AgentEvent::SystemUpdate(update_str.clone()))
+        .await;
+
+    let _ = state
+        .agent_tx
+        .send(crate::tui::AgentEvent::TelemetryMetrics {
+            cpu: Some((avg_cpu * 100.0) as u64),
+            gpu: Some(gpu_load as u64 * 100),
+            ram: Some(mem_perc as u64),
+            tps: None,
+        })
+        .await;
+
+    *state.shared_telemetry.lock() = update_str;
 }
 
 #[cfg(test)]

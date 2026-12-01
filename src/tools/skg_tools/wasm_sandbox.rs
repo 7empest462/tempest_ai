@@ -4,15 +4,22 @@
 
 use crate::wasm_engine::WasmSandboxEngine;
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 
 // ── wasm_safe_calc ─────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "wasm_safe_calc",
-    description = "Executes a safe, resource-capped mathematical calculation inside an isolated, fuel-limited WASM sandbox container."
-)]
-pub async fn wasm_safe_calc(
+skg_sync_tool! {
+    struct: WasmSafeCalcTool,
+    name: "wasm_safe_calc",
+    description: "Executes a safe, resource-capped mathematical calculation inside an isolated, fuel-limited WASM sandbox container.",
+    fn: wasm_safe_calc(
+        lh: i32,
+        rh: i32,
+        op: String,
+        @ctx
+    )
+}
+
+pub fn wasm_safe_calc(
     lh: i32,
     rh: i32,
     op: String,

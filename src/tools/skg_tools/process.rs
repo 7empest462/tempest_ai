@@ -4,7 +4,6 @@
 // Replaces the legacy AgentTool process tools.
 
 use skg_tool::ToolError;
-use skg_tool_macro::skg_tool;
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::process::{Command, Stdio};
@@ -19,11 +18,14 @@ fn process_registry() -> &'static Mutex<HashMap<String, ProcessLogs>> {
 
 // ── run_background ─────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "run_background",
-    description = "Spawns a long-running bash/zsh command in the background (like starting a web server). Returns a process_id immediately. Use read_process_logs to check its output."
-)]
-pub async fn run_background(command: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: RunBackgroundTool,
+    name: "run_background",
+    description: "Spawns a long-running bash/zsh command in the background (like starting a web server). Returns a process_id immediately. Use read_process_logs to check its output.",
+    fn: run_background(command: String)
+}
+
+pub fn run_background(command: String) -> Result<serde_json::Value, ToolError> {
     let mut child_cmd = if cfg!(target_os = "windows") {
         let mut c = Command::new("cmd");
         c.arg("/C").arg(&command);
@@ -66,7 +68,7 @@ pub async fn run_background(command: String) -> Result<serde_json::Value, ToolEr
                 break;
             }
             if let Ok(mut l) = logs_clone1.lock() {
-                l.push_str(&String::from_utf8_lossy(&buf[..n]));
+                l.push_str(&String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])));
             }
         }
     });
@@ -80,7 +82,7 @@ pub async fn run_background(command: String) -> Result<serde_json::Value, ToolEr
                 break;
             }
             if let Ok(mut l) = logs_clone2.lock() {
-                l.push_str(&String::from_utf8_lossy(&buf[..n]));
+                l.push_str(&String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])));
             }
         }
     });
@@ -98,11 +100,14 @@ pub async fn run_background(command: String) -> Result<serde_json::Value, ToolEr
 
 // ── read_process_logs ──────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "read_process_logs",
-    description = "Reads the stdout and stderr of a background process using its process_id."
-)]
-pub async fn read_process_logs(process_id: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: ReadProcessLogsTool,
+    name: "read_process_logs",
+    description: "Reads the stdout and stderr of a background process using its process_id.",
+    fn: read_process_logs(process_id: String)
+}
+
+pub fn read_process_logs(process_id: String) -> Result<serde_json::Value, ToolError> {
     let registry = process_registry()
         .lock()
         .map_err(|_| ToolError::ExecutionFailed("Registry Poisoned".to_string()))?;
@@ -128,7 +133,7 @@ pub async fn read_process_logs(process_id: String) -> Result<serde_json::Value, 
                     .unwrap_or(0);
                 Ok(serde_json::Value::String(format!(
                     "...[truncated]...\n{}",
-                    &log_text[safe_start..]
+                    log_text.get(safe_start..).unwrap_or(&log_text)
                 )))
             } else {
                 Ok(serde_json::Value::String(log_text))
@@ -144,14 +149,17 @@ pub async fn read_process_logs(process_id: String) -> Result<serde_json::Value, 
 
 // ── kill_process ───────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "kill_process",
-    description = "Kill a running background process by its process ID."
-)]
-pub async fn kill_process(
-    pid: String,
-    signal: Option<String>,
-) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: KillProcessTool,
+    name: "kill_process",
+    description: "Kill a running background process by its process ID.",
+    fn: kill_process(
+        pid: String,
+        signal: Option<String>,
+    )
+}
+
+pub fn kill_process(pid: String, signal: Option<String>) -> Result<serde_json::Value, ToolError> {
     let signal_owned = signal.unwrap_or_else(|| "TERM".to_string());
     let signal_str = signal_owned.as_str();
 
@@ -188,11 +196,17 @@ pub async fn kill_process(
 
 // ── watch_directory ────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "watch_directory",
-    description = "Starts a persistent background daemon that watches a directory for file modifications. When you make changes to files, it will instantly run the 'trigger_command' provided."
-)]
-pub async fn watch_directory(
+skg_sync_tool! {
+    struct: WatchDirectoryTool,
+    name: "watch_directory",
+    description: "Starts a persistent background daemon that watches a directory for file modifications. When you make changes to files, it will instantly run the 'trigger_command' provided.",
+    fn: watch_directory(
+        path: String,
+        trigger_command: String,
+    )
+}
+
+pub fn watch_directory(
     path: String,
     trigger_command: String,
 ) -> Result<serde_json::Value, ToolError> {
@@ -210,7 +224,7 @@ pub async fn watch_directory(
         let mut watcher = match notify::recommended_watcher(tx) {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("Failed to initialize watcher: {}", e);
+                tracing::error!("Failed to initialize watcher: {}", e);
                 return;
             }
         };
@@ -219,7 +233,7 @@ pub async fn watch_directory(
             std::path::Path::new(&path_expanded),
             notify::RecursiveMode::Recursive,
         ) {
-            eprintln!("Failed to watch path {}: {}", path_expanded, e);
+            tracing::error!("Failed to watch path {}: {}", path_expanded, e);
             return;
         }
 
@@ -244,7 +258,7 @@ pub async fn watch_directory(
                         last_trigger = std::time::Instant::now();
                     }
                 }
-                Ok(Err(e)) => eprintln!("Watch error: {:?}", e),
+                Ok(Err(e)) => tracing::warn!("Watch error: {:?}", e),
                 Err(_) => break,
             }
         }
@@ -255,11 +269,14 @@ pub async fn watch_directory(
 
 // ── list_processes ────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "list_processes",
-    description = "Lists running system processes with PID, name, CPU usage, and memory. Supports an optional filter."
-)]
-pub async fn list_processes(filter: Option<String>) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: ListProcessesTool,
+    name: "list_processes",
+    description: "Lists running system processes with PID, name, CPU usage, and memory. Supports an optional filter.",
+    fn: list_processes(filter: Option<String>)
+}
+
+pub fn list_processes(filter: Option<String>) -> Result<serde_json::Value, ToolError> {
     let filter_lower = filter.map(|f| f.to_lowercase());
 
     let mut sys = sysinfo::System::new_all();

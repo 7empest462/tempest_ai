@@ -91,7 +91,7 @@ pub async fn terminal_spawn(shell: Option<String>) -> Result<serde_json::Value, 
             match reader.read(&mut buf) {
                 Ok(0) => break, // EOF
                 Ok(n) => {
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let text = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).to_string();
                     if let Ok(mut lock) = buffer_clone.lock() {
                         lock.push_str(&text);
                     }
@@ -264,11 +264,14 @@ async fn terminal_input_impl(
 
 // ── terminal_read ──────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "terminal_read",
-    description = "Reads any accumulated output from a terminal session without sending new input."
-)]
-pub async fn terminal_read(session_id: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: TerminalReadTool,
+    name: "terminal_read",
+    description: "Reads any accumulated output from a terminal session without sending new input.",
+    fn: terminal_read(session_id: String)
+}
+
+pub fn terminal_read(session_id: String) -> Result<serde_json::Value, ToolError> {
     let output = {
         let mut registry = terminal_registry()
             .lock()
@@ -297,11 +300,14 @@ pub async fn terminal_read(session_id: String) -> Result<serde_json::Value, Tool
 
 // ── terminal_close ─────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "terminal_close",
-    description = "Closes an active terminal session."
-)]
-pub async fn terminal_close(session_id: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: TerminalCloseTool,
+    name: "terminal_close",
+    description: "Closes an active terminal session.",
+    fn: terminal_close(session_id: String)
+}
+
+pub fn terminal_close(session_id: String) -> Result<serde_json::Value, ToolError> {
     let mut registry = terminal_registry()
         .lock()
         .map_err(|_| ToolError::ExecutionFailed("Registry poisoned".to_string()))?;

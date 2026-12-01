@@ -5,7 +5,7 @@
 use crate::tools::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -23,7 +23,10 @@ pub struct McpTool {
 
 pub struct McpClient {
     pub name: String,
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "Owns the child process handle so kill_on_drop(true) keeps the MCP server alive"
+    )]
     child: Child,
     stdin: tokio::process::ChildStdin,
     reader: BufReader<tokio::process::ChildStdout>,
@@ -31,7 +34,7 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    pub async fn new(
+    pub fn new(
         name: String,
         command: &str,
         args: &[String],
@@ -190,9 +193,11 @@ impl McpClient {
                                 return Ok(val);
                             } else {
                                 // Potentially a notification or out-of-order response
-                                eprintln!(
+                                tracing::warn!(
                                     "Warning [MCP {}]: Received unexpected ID {} (expected {})",
-                                    self.name, resp_id, expected_id
+                                    self.name,
+                                    resp_id,
+                                    expected_id
                                 );
                                 continue;
                             }
@@ -230,15 +235,9 @@ impl AgentTool for McpToolProxy {
         self.description
     }
     fn tool_info(&self) -> ToolInfo {
-        // We assume input_schema is pre-validated during registration
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name.to_string(),
-                description: self.description.to_string(),
-                parameters: serde_json::from_value(self.input_schema.clone()).unwrap(),
-            },
-        }
+        let parameters: schemars::Schema = serde_json::from_value(self.input_schema.clone())
+            .unwrap_or_else(|_| crate::tools::draft07_tool_schema::<()>());
+        crate::tools::tool_info_with_schema(self, parameters)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {

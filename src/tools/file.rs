@@ -3,7 +3,7 @@ use crate::error::FileError;
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
 use ollama_rs::generation::chat::MessageRole;
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -136,20 +136,7 @@ impl AgentTool for ReadFileTool {
         "Reads the contents of a file. Use this to examine code or configuration."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<ReadFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ReadFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -163,6 +150,14 @@ impl AgentTool for ReadFileTool {
                 std::io::ErrorKind::PermissionDenied => FileError::PermissionDenied(path_owned.clone()),
                 _ => FileError::Io { path: path_owned.clone(), source: e },
             })?;
+
+            if metadata.is_dir() {
+                return Err(miette::miette!(
+                    "DIRECTORY DETECTED: '{}' is a directory, not a file. Call list_dir(path=\"{}\") to inspect files inside this folder.",
+                    path_owned,
+                    path_owned
+                ));
+            }
 
             if metadata.len() > 1_000_000 {
                 return Err(FileError::TooLarge { path: path_owned, size: metadata.len(), max: 1_000_000 }.into());
@@ -189,26 +184,13 @@ impl AgentTool for WriteFileTool {
         "write_file"
     }
     fn description(&self) -> &'static str {
-        "Writes content to a file, creating directories if needed. Overwrites existing content."
+        "Creates NEW files on disk. DO NOT use this tool to modify or edit existing source files (> 30 lines); you MUST call replace_file_content or multi_edit for targeted edits to preserve full file integrity."
     }
     fn is_modifying(&self) -> bool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<WriteFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<WriteFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -300,20 +282,7 @@ impl AgentTool for ListDirTool {
         "Lists directory contents."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<ListDirArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ListDirArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -355,20 +324,7 @@ impl AgentTool for SearchFilesTool {
         "Search for files by name/pattern in the current project."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<SearchFilesArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<SearchFilesArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -447,20 +403,7 @@ impl AgentTool for AppendFileTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<AppendFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<AppendFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -522,20 +465,7 @@ impl AgentTool for PatchFileTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<PatchFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<PatchFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -564,14 +494,12 @@ impl AgentTool for PatchFileTool {
             }
 
             let mut new_lines = Vec::new();
-            for i in 1..start_line {
-                if i - 1 < lines.len() {
-                    new_lines.push(lines[i - 1].to_string());
-                }
+            for line in lines.iter().take(start_line.saturating_sub(1)) {
+                new_lines.push((*line).to_string());
             }
             new_lines.push(content.to_string());
-            for i in (end_line + 1)..=lines.len() {
-                new_lines.push(lines[i - 1].to_string());
+            for line in lines.iter().skip(end_line) {
+                new_lines.push((*line).to_string());
             }
 
             let final_content = new_lines.join("\n") + "\n";
@@ -627,20 +555,7 @@ impl AgentTool for FindReplaceTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<FindReplaceArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<FindReplaceArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -781,20 +696,7 @@ impl AgentTool for DiffFilesTool {
         "Generates a unified diff between two local files. Useful for comparing versions or verifying changes."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<DiffFilesArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<DiffFilesArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -855,20 +757,7 @@ impl AgentTool for ExtractAndWriteTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<ExtractAndWriteArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ExtractAndWriteArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -883,8 +772,10 @@ impl AgentTool for ExtractAndWriteTool {
 
         for msg in history.iter().rev() {
             if msg.role == MessageRole::Assistant {
-                if let Some(cap) = re_markdown.captures(&msg.content) {
-                    let content = cap.get(1).unwrap().as_str();
+                if let Some(cap) = re_markdown.captures(&msg.content)
+                    && let Some(m) = cap.get(1)
+                {
+                    let content = m.as_str();
                     fs::create_dir_all(
                         PathBuf::from(&path_owned)
                             .parent()
@@ -898,9 +789,10 @@ impl AgentTool for ExtractAndWriteTool {
                     ));
                 }
 
-                if let Some(cap) = re_json.captures(&msg.content) {
-                    let content =
-                        normalize_escaped_file_content(cap.get(1).unwrap().as_str().to_string());
+                if let Some(cap) = re_json.captures(&msg.content)
+                    && let Some(m) = cap.get(1)
+                {
+                    let content = normalize_escaped_file_content(m.as_str().to_string());
                     fs::create_dir_all(
                         PathBuf::from(&path_owned)
                             .parent()
@@ -937,20 +829,7 @@ impl AgentTool for CreateDirectoryTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<CreateDirectoryArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<CreateDirectoryArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -988,20 +867,7 @@ impl AgentTool for DeleteFileTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<DeleteFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<DeleteFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -1046,20 +912,7 @@ impl AgentTool for RenameFileTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<RenameFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<RenameFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {

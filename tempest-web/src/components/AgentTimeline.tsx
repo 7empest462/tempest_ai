@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useStore } from '../store';
+import { useStore, sendPrompt } from '../store';
 import {
   Send,
   Square,
@@ -227,14 +227,8 @@ function ParallelToolsDashboard() {
 }
 
 export function AgentTimeline() {
-  const {
-    messages,
-    isStreaming,
-    addMessage,
-    streamAccumulator,
-    reasoningAccumulator,
-    currentToolResults,
-  } = useStore();
+  const { messages, isStreaming, streamAccumulator, reasoningAccumulator, currentToolResults } =
+    useStore();
   const [input, setInput] = useState('');
   const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -247,34 +241,7 @@ export function AgentTimeline() {
 
   const handleSend = () => {
     if (!input.trim() || isStreaming) return;
-    addMessage({ id: Date.now().toString(), role: 'user', content: input });
-    // @ts-ignore
-    if (window.sendNexus) {
-      let editorContext = undefined;
-      const state = useStore.getState();
-      const { activeFile } = state;
-      if (activeFile) {
-        editorContext = `${activeFile.name}\n\nFile Contents:\n\`\`\`${activeFile.ext}\n${activeFile.content}\n\`\`\``;
-      }
-
-      const calculatedTemp = Math.max(
-        0.01,
-        state.sliderCreativePrecise * 1.0 +
-          state.sliderAggressiveCareful * 0.6 +
-          state.sliderFastThorough * 0.4
-      );
-
-      // @ts-ignore
-      window.sendNexus('Chat', {
-        message: input,
-        editor_context: editorContext,
-        temperature: calculatedTemp,
-        context_limit: state.contextLimit,
-        role: state.activeRole,
-      });
-      useStore.getState().clearActiveToolExecutions();
-      useStore.getState().setStreaming(true);
-    }
+    sendPrompt(input);
     setInput('');
   };
 

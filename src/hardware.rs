@@ -2,7 +2,7 @@ use crate::tools::{AgentTool, ToolContext};
 #[cfg(target_os = "linux")]
 use miette::IntoDiagnostic;
 use miette::{Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 #[cfg(target_os = "linux")]
 use procfs::WithCurrentSystemInfo;
 use schemars::JsonSchema;
@@ -10,13 +10,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
 pub struct LinuxProcessAnalyzerArgs {
     /// The target Process ID to analyze.
     pub pid: i32,
 }
 
-#[allow(dead_code)]
 pub struct LinuxProcessAnalyzerTool;
 
 #[async_trait::async_trait]
@@ -29,20 +27,7 @@ impl AgentTool for LinuxProcessAnalyzerTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<LinuxProcessAnalyzerArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<LinuxProcessAnalyzerArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -78,13 +63,11 @@ impl AgentTool for LinuxProcessAnalyzerTool {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
 pub struct GpuDiagnosticsArgs {
     /// Optional GPU ID (default 0).
     pub gpu_id: Option<u32>,
 }
 
-#[allow(dead_code)]
 pub struct GpuDiagnosticsTool;
 
 #[async_trait::async_trait]
@@ -97,20 +80,7 @@ impl AgentTool for GpuDiagnosticsTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GpuDiagnosticsArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GpuDiagnosticsArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -183,7 +153,6 @@ impl AgentTool for GpuDiagnosticsTool {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
 pub struct TelemetryChartArgs {
     /// Chart Title
     pub title: String,
@@ -197,7 +166,6 @@ pub struct TelemetryChartArgs {
     pub data_points: Vec<Vec<f64>>,
 }
 
-#[allow(dead_code)]
 pub struct TelemetryChartTool;
 
 #[async_trait::async_trait]
@@ -210,20 +178,7 @@ impl AgentTool for TelemetryChartTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<TelemetryChartArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<TelemetryChartArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -237,8 +192,8 @@ impl AgentTool for TelemetryChartTool {
 
         let mut points: Vec<(f64, f64)> = Vec::new();
         for p in typed_args.data_points {
-            if p.len() == 2 {
-                points.push((p[0], p[1]));
+            if let [x, y] = p.as_slice() {
+                points.push((*x, *y));
             }
         }
 
@@ -333,7 +288,6 @@ impl AgentTool for TelemetryChartTool {
     }
 }
 
-#[allow(dead_code)]
 pub fn get_linux_gpu_usage() -> i32 {
     cfg_select! {
         target_os = "linux" => tempest_monitor::linux_helper::get_linux_gpu_load(),

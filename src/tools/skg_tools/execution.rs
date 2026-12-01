@@ -22,7 +22,14 @@ pub async fn run_command(
     ctx: &ToolCallContext,
 ) -> Result<serde_json::Value, ToolError> {
     let mut working_dir = cwd.unwrap_or_else(|| ".".to_string());
-    if working_dir.is_empty() {
+    if let Some((prefix, _)) = working_dir
+        .split_once("&&")
+        .or_else(|| working_dir.split_once("||"))
+    {
+        working_dir = prefix.trim().to_string();
+    }
+    let expanded = shellexpand::tilde(&working_dir).to_string();
+    if working_dir.is_empty() || !std::path::Path::new(&expanded).exists() {
         working_dir = ".".to_string();
     }
     let timeout_secs = timeout_seconds.unwrap_or(30);
@@ -84,8 +91,11 @@ pub async fn run_command(
             let mut full_output = format!("Exit Status: {}\n{}", status, combined);
 
             if full_output.len() > 10000 {
-                let head = &full_output[..2000];
-                let tail = &full_output[full_output.len() - 8000..];
+                let head_end = full_output.floor_char_boundary(2000);
+                let tail_start =
+                    full_output.ceil_char_boundary(full_output.len().saturating_sub(8000));
+                let head = full_output.get(..head_end).unwrap_or(&full_output);
+                let tail = full_output.get(tail_start..).unwrap_or("");
                 full_output = format!(
                     "{}\n\n...[OUTPUT TRUNCATED - Showing first 2k and last 8k bytes]...\n\n{}",
                     head, tail

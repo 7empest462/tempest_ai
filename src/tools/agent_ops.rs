@@ -3,10 +3,24 @@ use async_trait::async_trait;
 use colored::Colorize;
 use miette::{IntoDiagnostic, Result, miette};
 use ollama_rs::generation::chat::{ChatMessage, MessageRole};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
+
+pub(crate) fn prompt_cli_question(
+    out: &mut impl std::io::Write,
+    question: &str,
+) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "\n{} \n{}",
+        "❓ Agent Question:".yellow().bold(),
+        question.cyan()
+    )?;
+    write!(out, ">> ")?;
+    out.flush()
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AskUserArgs {
@@ -25,20 +39,7 @@ impl AgentTool for AskUserTool {
         "Stops execution to ask the user a question. Use this for clarifying ambiguous tasks."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<AskUserArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<AskUserArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -69,14 +70,8 @@ impl AgentTool for AskUserTool {
         }
 
         // 🚑 CLI FALLBACK (if TUI is not running or channel is dead)
-        use std::io::{self, Write};
-        println!(
-            "\n{} \n{}",
-            "❓ Agent Question:".yellow().bold(),
-            question.cyan()
-        );
-        print!(">> ");
-        let _ = io::stdout().flush();
+        use std::io;
+        let _ = prompt_cli_question(&mut io::stdout(), &question);
 
         let mut input = String::new();
         if io::stdin().read_line(&mut input).is_ok() {
@@ -111,20 +106,7 @@ impl AgentTool for SpawnSubAgentTool {
         "Spawns a specialized sub-agent for a localized task. Best for research or isolated debugging."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<SpawnSubAgentArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<SpawnSubAgentArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -211,20 +193,7 @@ impl AgentTool for UpdateTaskContextTool {
         "Updates the agent's internal reflective memory (sketchpad) to track progress across multiple turns."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<UpdateTaskContextArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<UpdateTaskContextArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -270,20 +239,7 @@ impl AgentTool for QuerySchemaTool {
         "META-TOOL: Inspects the agent's current capabilities. Returns a list of all available tools and their descriptions. Use this if you are unsure what tools you have or if a tool call returns 'unknown'."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<QuerySchemaArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<QuerySchemaArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
@@ -327,19 +283,7 @@ impl AgentTool for NoOpTool {
         "Does nothing. Use this when you just want to think or continue planning without taking any action."
     }
     fn tool_info(&self) -> ollama_rs::generation::tools::ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let generator = settings.into_generator();
-        let payload = generator.into_root_schema_for::<NoOpArgs>(); // Use explicit empty struct for no arguments
-
-        ollama_rs::generation::tools::ToolInfo {
-            tool_type: ollama_rs::generation::tools::ToolType::Function,
-            function: ollama_rs::generation::tools::ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<NoOpArgs>(self)
     }
 
     async fn execute(&self, _args: &Value, _context: ToolContext) -> Result<String> {

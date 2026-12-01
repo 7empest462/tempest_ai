@@ -12,7 +12,15 @@ export function AskUserModal() {
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!answer.trim()) return;
+
     playApprovalSound();
+
+    const state = useStore.getState();
+    state.addMessage({ id: Date.now().toString(), role: 'user', content: answer });
+    state.setStreaming(true);
+    state.setActiveTab('agent');
+
     // @ts-ignore
     if (window.sendNexus) {
       // @ts-ignore

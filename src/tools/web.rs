@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -52,20 +52,7 @@ impl AgentTool for SearchWebTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<SearchWebArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<SearchWebArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -105,17 +92,10 @@ impl AgentTool for SearchWebTool {
                 current_title = a.text().collect::<Vec<_>>().join(" ").trim().to_string();
                 current_url = a.value().attr("href").unwrap_or("").to_string();
 
-                if current_url.contains("uddg?u=") {
-                    if let Some(idx) = current_url.find("uddg?u=") {
-                        let extracted = &current_url[idx + 7..];
-                        let clean = if let Some(end_idx) = extracted.find('&') {
-                            &extracted[..end_idx]
-                        } else {
-                            extracted
-                        };
-                        if let Ok(decoded) = urlencoding::decode(clean) {
-                            current_url = decoded.to_string();
-                        }
+                if let Some((_, extracted)) = current_url.split_once("uddg?u=") {
+                    let clean = extracted.split('&').next().unwrap_or(extracted);
+                    if let Ok(decoded) = urlencoding::decode(clean) {
+                        current_url = decoded.to_string();
                     }
                 } else if current_url.starts_with("//") {
                     current_url = format!("https:{}", current_url);
@@ -161,20 +141,7 @@ impl AgentTool for ReadUrlTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<ReadUrlArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<ReadUrlArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -219,20 +186,7 @@ impl AgentTool for HttpRequestTool {
         "Makes an arbitrary HTTP request. Use this ONLY as a last resort for debugging REST APIs or webhooks. DO NOT use this for gathering standard web data, stocks, or searches."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<HttpRequestArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<HttpRequestArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -314,20 +268,7 @@ impl AgentTool for DownloadFileTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<DownloadFileArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<DownloadFileArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -406,20 +347,7 @@ impl AgentTool for StockScraperTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<StockScraperArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<StockScraperArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {

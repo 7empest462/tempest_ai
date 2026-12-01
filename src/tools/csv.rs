@@ -1,7 +1,7 @@
 use super::{AgentTool, ToolContext};
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result, miette};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -49,20 +49,7 @@ impl AgentTool for QueryCsvTool {
     }
 
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<QueryCsvArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<QueryCsvArgs>(self)
     }
 
     async fn execute(&self, args: &Value, _context: ToolContext) -> Result<String> {
@@ -202,7 +189,7 @@ impl AgentTool for QueryCsvTool {
     }
 }
 
-fn format_rows_as_json(
+pub(crate) fn format_rows_as_json(
     headers: &[String],
     records: &[csv::StringRecord],
 ) -> Vec<serde_json::Value> {
@@ -218,7 +205,7 @@ fn format_rows_as_json(
     rows
 }
 
-fn format_rows_as_markdown(headers: &[String], records: &[csv::StringRecord]) -> String {
+pub(crate) fn format_rows_as_markdown(headers: &[String], records: &[csv::StringRecord]) -> String {
     if records.is_empty() {
         return "No rows to display.".to_string();
     }

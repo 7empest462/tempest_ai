@@ -3,16 +3,22 @@
 // ==========================================
 
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use sysinfo::System;
 
 // ── systemd_manager ────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "systemd_manager",
-    description = "Controls systemd services (start, stop, restart, status, list) on Linux."
-)]
-pub async fn systemd_manager(
+skg_sync_tool! {
+    struct: SystemdManagerTool,
+    name: "systemd_manager",
+    description: "Controls systemd services (start, stop, restart, status, list) on Linux.",
+    fn: systemd_manager(
+        action: String,
+        unit: Option<String>,
+        @ctx
+    )
+}
+
+pub fn systemd_manager(
     action: String,
     unit: Option<String>,
     _ctx: &ToolCallContext,
@@ -65,11 +71,14 @@ pub async fn systemd_manager(
 
 // ── current_process_info ───────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "current_process_info",
-    description = "Returns technical details about the agent's own process state (RAM, uptime)."
-)]
-pub async fn current_process_info(_ctx: &ToolCallContext) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: CurrentProcessInfoTool,
+    name: "current_process_info",
+    description: "Returns technical details about the agent's own process state (RAM, uptime).",
+    fn: current_process_info(@ctx)
+}
+
+pub fn current_process_info(_ctx: &ToolCallContext) -> Result<serde_json::Value, ToolError> {
     let mut sys = System::new_all();
     sys.refresh_all();
 

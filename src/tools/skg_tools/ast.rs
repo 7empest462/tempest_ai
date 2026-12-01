@@ -3,118 +3,11 @@
 // ==========================================
 // Replaces the legacy AgentTool AST tools.
 
-use arborium::tree_sitter::{Language, Node, Parser, Query, QueryCursor};
+use crate::tools::ast::{collect_symbols, find_symbol_byte_range, language_for_extension};
+use arborium::tree_sitter::{Parser, Query, QueryCursor};
 use skg_tool::ToolError;
 use skg_tool_macro::skg_tool;
 use streaming_iterator::StreamingIterator;
-
-/// Detect the tree-sitter language from a file extension.
-fn language_for_extension(ext: &str) -> Option<Language> {
-    let lower = ext.to_lowercase();
-    let lang_name = match lower.as_str() {
-        "rs" | "rust" => "rust",
-        "py" | "pyw" | "python" => "python",
-        "js" | "mjs" | "cjs" | "javascript" => "javascript",
-        "ts" | "typescript" => "typescript",
-        "tsx" => "tsx",
-        "jsx" => "jsx",
-        "go" | "golang" => "go",
-        "yaml" | "yml" => "yaml",
-        "java" => "java",
-        "cpp" | "cc" | "cxx" | "hpp" => "cpp",
-        "sh" | "bash" => "bash",
-        "zsh" => "zsh",
-        "sshconfig" | "ssh-config" | "ssh" => "ssh-config",
-        "md" | "markdown" => "markdown",
-        "cmake" => "cmake",
-        "fish" => "fish",
-        "asm" | "s" | "assembly" => "asm",
-        "cs" | "csharp" => "c-sharp",
-        "html" | "htm" => "html",
-        "css" => "css",
-        "c" => "c",
-        "json" => "json",
-        "hcl" | "tf" => "hcl",
-        "lua" => "lua",
-        "rb" | "ruby" => "ruby",
-        "php" => "php",
-        "toml" => "toml",
-        "swift" => "swift",
-        "kt" | "kts" | "kotlin" => "kotlin",
-        "scala" | "sc" => "scala",
-        "ps1" | "powershell" => "powershell",
-        "ex" | "exs" | "elixir" => "elixir",
-        "sql" => "sql",
-        "starlark" | "bazel" | "bzl" => "starlark",
-        "m" | "objc" => "objc",
-        "xml" => "xml",
-        "vue" => "vue",
-        "dockerfile" | "docker" => "dockerfile",
-        "zig" => "zig",
-        other => other,
-    };
-    arborium::get_language(lang_name)
-}
-
-/// Recursively walk the AST and collect structural nodes (functions, structs, classes, etc.)
-fn collect_symbols(node: Node, source: &[u8], depth: usize, symbols: &mut Vec<String>) {
-    let kind = node.kind();
-
-    // Collect meaningful structural nodes
-    let is_structural = matches!(
-        kind,
-        "function_item"
-            | "function_definition"
-            | "function_declaration"
-            | "struct_item"
-            | "class_definition"
-            | "class_declaration"
-            | "impl_item"
-            | "trait_item"
-            | "enum_item"
-            | "method_definition"
-            | "arrow_function"
-            | "mod_item"
-            | "use_declaration"
-            | "interface_declaration"
-            | "type_alias_declaration"
-            | "const_item"
-            | "static_item"
-            | "decorated_definition"
-    );
-
-    if is_structural {
-        // Extract the name of the symbol
-        let name = node
-            .child_by_field_name("name")
-            .map(|n| n.utf8_text(source).unwrap_or("?"))
-            .unwrap_or_else(|| {
-                // For impl blocks, try to get the type name
-                node.child_by_field_name("type")
-                    .map(|n| n.utf8_text(source).unwrap_or("?"))
-                    .unwrap_or("(anonymous)")
-            });
-
-        let start = node.start_position();
-        let end = node.end_position();
-        let indent = "  ".repeat(depth);
-        symbols.push(format!(
-            "{}[L{}-L{}] {} `{}`",
-            indent,
-            start.row + 1,
-            end.row + 1,
-            kind,
-            name
-        ));
-    }
-
-    // Recurse into children
-    let next_depth = if is_structural { depth + 1 } else { depth };
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_symbols(child, source, next_depth, symbols);
-    }
-}
 
 // ── ast_outline ────────────────────────────────────────────────────────────────
 
@@ -175,11 +68,18 @@ pub async fn ast_outline(path: String) -> Result<serde_json::Value, ToolError> {
 
 // ── ast_edit ───────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "ast_edit",
-    description = "Replace an entire function, struct, or class by name using tree-sitter AST lookup. This is safer than line-based patch_file because it finds the symbol by name, not by brittle line numbers."
-)]
-pub async fn ast_edit(
+skg_sync_tool! {
+    struct: AstEditTool,
+    name: "ast_edit",
+    description: "Replace an entire function, struct, or class by name using tree-sitter AST lookup. This is safer than line-based patch_file because it finds the symbol by name, not by brittle line numbers.",
+    fn: ast_edit(
+        path: String,
+        symbol_name: String,
+        new_content: String,
+    )
+}
+
+pub fn ast_edit(
     path: String,
     symbol_name: String,
     new_content: String,
@@ -214,67 +114,47 @@ pub async fn ast_edit(
         ToolError::ExecutionFailed(format!("Failed to parse file: {}", path_owned))
     })?;
 
-    // Find the target symbol by walking the AST
-    fn find_symbol<'a>(node: Node<'a>, source: &'a [u8], target: &str) -> Option<(usize, usize)> {
-        let kind = node.kind();
-        let is_structural = matches!(
-            kind,
-            "function_item"
-                | "function_definition"
-                | "function_declaration"
-                | "struct_item"
-                | "class_definition"
-                | "class_declaration"
-                | "impl_item"
-                | "trait_item"
-                | "enum_item"
-                | "method_definition"
-                | "arrow_function"
-                | "mod_item"
-                | "interface_declaration"
-                | "type_alias_declaration"
-                | "const_item"
-                | "static_item"
-        );
-
-        if is_structural {
-            let name = node
-                .child_by_field_name("name")
-                .or_else(|| node.child_by_field_name("type"))
-                .map(|n| n.utf8_text(source).unwrap_or(""));
-
-            if name == Some(target) {
-                return Some((node.start_byte(), node.end_byte()));
-            }
-        }
-
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if let Some(result) = find_symbol(child, source, target) {
-                return Some(result);
-            }
-        }
-        None
-    }
-
-    let (start_byte, end_byte) = find_symbol(tree.root_node(), source.as_bytes(), &symbol_name)
-        .ok_or_else(|| {
-            ToolError::ExecutionFailed(format!(
-                "Symbol '{}' not found in {}. Use `ast_outline` first to see available symbols.",
-                symbol_name, path_owned
-            ))
-        })?;
+    let (start_byte, end_byte) = find_symbol_byte_range(
+        tree.root_node(),
+        source.as_bytes(),
+        &symbol_name,
+    )
+    .ok_or_else(|| {
+        ToolError::ExecutionFailed(format!(
+            "Symbol '{}' not found in {}. Use `ast_outline` first to see available symbols.",
+            symbol_name, path_owned
+        ))
+    })?;
 
     // Perform the replacement
+    let before = source.get(..start_byte).ok_or_else(|| {
+        ToolError::ExecutionFailed(format!(
+            "Invalid symbol start offset {} in {}",
+            start_byte, path_owned
+        ))
+    })?;
+    let old_segment = source.get(start_byte..end_byte).ok_or_else(|| {
+        ToolError::ExecutionFailed(format!(
+            "Invalid symbol range {}..{} in {}",
+            start_byte, end_byte, path_owned
+        ))
+    })?;
+    let after = source.get(end_byte..).ok_or_else(|| {
+        ToolError::ExecutionFailed(format!(
+            "Invalid symbol end offset {} in {}",
+            end_byte, path_owned
+        ))
+    })?;
+
     let mut result = String::with_capacity(source.len());
-    result.push_str(&source[..start_byte]);
+    result.push_str(before);
     result.push_str(&new_content);
-    result.push_str(&source[end_byte..]);
+    result.push_str(after);
 
     std::fs::write(&path_owned, &result)
         .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {}", e)))?;
 
-    let old_lines = source[start_byte..end_byte].lines().count();
+    let old_lines = old_segment.lines().count();
     let new_lines = new_content.lines().count();
 
     Ok(serde_json::Value::String(format!(
@@ -285,11 +165,18 @@ pub async fn ast_edit(
 
 // ── ast_query ──────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "ast_query",
-    description = "Advanced Semantic Code Search using Tree-Sitter S-expressions. Allows structural searching across a directory. Supports Tree-Sitter S-expressions."
-)]
-pub async fn ast_query(
+skg_sync_tool! {
+    struct: AstQueryTool,
+    name: "ast_query",
+    description: "Advanced Semantic Code Search using Tree-Sitter S-expressions. Allows structural searching across a directory. Supports Tree-Sitter S-expressions.",
+    fn: ast_query(
+        language: String,
+        path: String,
+        query: String,
+    )
+}
+
+pub fn ast_query(
     language: String,
     path: String,
     query: String,
@@ -356,7 +243,10 @@ pub async fn ast_query(
             for capture in m.captures {
                 let start = capture.node.start_position();
                 let end = capture.node.end_position();
-                let text = &source[capture.node.start_byte()..capture.node.end_byte()];
+                let Some(text) = source.get(capture.node.start_byte()..capture.node.end_byte())
+                else {
+                    continue;
+                };
                 let snippet = text.lines().take(5).collect::<Vec<_>>().join("\n");
                 let suffix = if text.lines().count() > 5 {
                     "\n..."

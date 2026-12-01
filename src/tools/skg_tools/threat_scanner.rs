@@ -4,22 +4,29 @@
 
 use sha2::{Digest, Sha256};
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use sysinfo::System;
 
 const MOCK_BAD_HASH: &str = "8530467a14e91bd670bf7e7fc8bd05f884fbf30623f99aa9f52f49c0d1cf57a4";
 const EICAR_MOCK_HASH: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
 
 // ── threat_scan ───────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "threat_scan",
-    description = "Scans system files, directories, or active running processes for security threats, computing SHA-256 hashes of targets and matching them against in-memory Indicators of Compromise (IOCs) or behavioral heuristics."
-)]
-pub async fn threat_scan(
+skg_sync_tool! {
+    struct: ThreatScanTool,
+    name: "threat_scan",
+    description: "Scans system files, directories, or active running processes for security threats, computing SHA-256 hashes of targets and matching them against in-memory Indicators of Compromise (IOCs) or behavioral heuristics.",
+    fn: threat_scan(
+        target_type: String,
+        target_path: Option<String>,
+        deep_scan: Option<bool>,
+        @ctx
+    )
+}
+
+pub fn threat_scan(
     target_type: String,
     target_path: Option<String>,
     deep_scan: Option<bool>,
@@ -28,11 +35,9 @@ pub async fn threat_scan(
     let t_type = target_type.to_lowercase();
 
     let report = match t_type.as_str() {
-        "file" => scan_file_target(target_path.as_deref()).await?,
-        "directory" => {
-            scan_directory_target(target_path.as_deref(), deep_scan.unwrap_or(false)).await?
-        }
-        "process" => scan_process_target(target_path.as_deref()).await?,
+        "file" => scan_file_target(target_path.as_deref())?,
+        "directory" => scan_directory_target(target_path.as_deref(), deep_scan.unwrap_or(false))?,
+        "process" => scan_process_target(target_path.as_deref())?,
         _ => {
             return Err(ToolError::ExecutionFailed(format!(
                 "Invalid target_type '{}'. Supported: 'file', 'directory', 'process'",
@@ -56,13 +61,13 @@ fn compute_sha256(path: &Path) -> Result<String, ToolError> {
         if n == 0 {
             break;
         }
-        hasher.update(&buffer[..n]);
+        hasher.update(buffer.get(..n).unwrap_or(&[]));
     }
     let result = hasher.finalize();
-    let hex = result
-        .iter()
-        .map(|b| format!("{:02x}", b))
-        .collect::<String>();
+    let mut hex = String::with_capacity(result.len() * 2);
+    for b in result {
+        let _ = write!(hex, "{:02x}", b);
+    }
     Ok(hex)
 }
 
@@ -109,7 +114,7 @@ fn scan_content_heuristics(path: &Path, content: &str) -> Vec<&'static str> {
     alarms
 }
 
-async fn scan_file_target(path_str: Option<&str>) -> Result<String, ToolError> {
+fn scan_file_target(path_str: Option<&str>) -> Result<String, ToolError> {
     let path_raw = path_str.ok_or_else(|| {
         ToolError::ExecutionFailed("'target_path' is required for file scans".to_string())
     })?;
@@ -188,7 +193,7 @@ async fn scan_file_target(path_str: Option<&str>) -> Result<String, ToolError> {
     Ok(report)
 }
 
-async fn scan_directory_target(path_str: Option<&str>, deep: bool) -> Result<String, ToolError> {
+fn scan_directory_target(path_str: Option<&str>, deep: bool) -> Result<String, ToolError> {
     let path_raw = path_str.ok_or_else(|| {
         ToolError::ExecutionFailed("'target_path' is required for directory scans".to_string())
     })?;
@@ -310,108 +315,9 @@ async fn scan_directory_target(path_str: Option<&str>, deep: bool) -> Result<Str
     Ok(report)
 }
 
-async fn scan_process_target(filter: Option<&str>) -> Result<String, ToolError> {
-    let mut sys = System::new_all();
-    sys.refresh_all();
-
-    let mut total_processes = 0;
-    let mut threat_procs = Vec::new();
-
-    for (pid, process) in sys.processes() {
-        total_processes += 1;
-        let name = process.name().to_string_lossy().into_owned();
-
-        if let Some(f) = filter {
-            let pid_str = pid.to_string();
-            if !name.contains(f) && pid_str != f {
-                continue;
-            }
-        }
-
-        let exe_path_opt = process.exe();
-
-        if exe_path_opt.is_none() {
-            let pid_val = pid.as_u32();
-            if pid_val > 100 && name != "kernel_task" {
-                threat_procs.push((
-                    pid_val,
-                    name.clone(),
-                    "N/A".to_string(),
-                    "Missing Executable Disk Source (Suspicious memory process)".to_string(),
-                    "CRITICAL",
-                ));
-            }
-            continue;
-        }
-
-        let exe_path = exe_path_opt.unwrap();
-        let path_str = exe_path.to_string_lossy().into_owned();
-
-        if path_str.contains("/tmp/")
-            || path_str.contains("/var/tmp/")
-            || path_str.contains("/dev/shm/")
-            || path_str.contains("/private/tmp/")
-        {
-            threat_procs.push((
-                pid.as_u32(),
-                name.clone(),
-                "N/A".to_string(),
-                format!("Process running from writable temp path: {}", path_str),
-                "CRITICAL",
-            ));
-            continue;
-        }
-
-        if exe_path.exists()
-            && let Ok(hash) = compute_sha256(exe_path)
-            && hash == MOCK_BAD_HASH
-        {
-            threat_procs.push((
-                pid.as_u32(),
-                name.clone(),
-                hash,
-                "Matched known malicious threat hash signature (MOCK_BAD_HASH).".to_string(),
-                "CRITICAL",
-            ));
-        }
-    }
-
-    let mut status = "SAFE";
-    if !threat_procs.is_empty() {
-        status = "CRITICAL PROCESS ANOMALIES FOUND";
-    }
-
-    let mut report = "# 🛡️ Cybersecurity Diagnostics Report: Process Audit\n\n".to_string();
-    report.push_str(&format!(
-        "* **System Running Processes**: `{}`\n",
-        total_processes
-    ));
-    report.push_str(&format!("* **Security Status**: **{}**\n\n", status));
-
-    if !threat_procs.is_empty() {
-        report.push_str("### 🚨 Critical Process Anomalies Detected\n");
-        report.push_str("| PID | Process Name | Binary SHA-256 | Triggered Indicator / Heuristic | Risk Level |\n");
-        report.push_str("|-----|--------------|----------------|---------------------------------|------------|\n");
-        for (pid, name, hash, desc, risk) in &threat_procs {
-            report.push_str(&format!(
-                "| `{}` | `{}` | `{}` | {} | **{}** |\n",
-                pid, name, hash, desc, risk
-            ));
-        }
-        report.push_str("\n### 🛠️ Incident Containment Plan\n");
-        report.push_str("1. **Kill Hostile Process**: Kill suspicious processes immediately using the `kill_process` tool:\n");
-        for (pid, name, _, _, _) in &threat_procs {
-            report.push_str(&format!(
-                "   - `kill_process(pid: \"{}\", signal: \"KILL\")` to terminate hostile `{}`\n",
-                pid, name
-            ));
-        }
-        report.push_str("2. **Isolate Socket**: Check open ports using `list_network_sockets` and filter by the suspicious PIDs.\n");
-    } else {
-        report.push_str("✅ All scanned active processes are running safely from authorized system directories with verified disk sources.\n");
-    }
-
-    Ok(report)
+fn scan_process_target(filter: Option<&str>) -> Result<String, ToolError> {
+    crate::tools::threat_scanner::scan_process_target_report(filter)
+        .map_err(|e| ToolError::ExecutionFailed(e.to_string()))
 }
 
 #[cfg(test)]

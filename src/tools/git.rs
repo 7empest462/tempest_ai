@@ -2,7 +2,7 @@ use super::{AgentTool, ToolContext};
 use crate::tools::execution::RunCommandTool;
 use async_trait::async_trait;
 use miette::{IntoDiagnostic, Result};
-use ollama_rs::generation::tools::{ToolFunctionInfo, ToolInfo, ToolType};
+use ollama_rs::generation::tools::ToolInfo;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,20 +21,7 @@ impl AgentTool for GitStatusTool {
         "Lists all changed and untracked files in the current repository."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GitStatusArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GitStatusArgs>(self)
     }
 
     async fn execute(&self, _args: &Value, context: ToolContext) -> Result<String> {
@@ -46,6 +33,35 @@ impl AgentTool for GitStatusTool {
             Ok(out)
         }
     }
+}
+
+async fn run_git_command(
+    command: String,
+    timeout_seconds: Option<u64>,
+    context: ToolContext,
+) -> Result<String> {
+    let exec_args = match timeout_seconds {
+        Some(timeout) => json!({ "command": command, "timeout_seconds": timeout }),
+        None => json!({ "command": command }),
+    };
+    RunCommandTool.execute(&exec_args, context).await
+}
+
+async fn parse_and_run_git<A: serde::de::DeserializeOwned>(
+    args: &Value,
+    context: ToolContext,
+    timeout_seconds: Option<u64>,
+    build_cmd: impl FnOnce(A) -> String,
+) -> Result<String> {
+    let typed_args: A = serde_json::from_value(args.clone()).into_diagnostic()?;
+    run_git_command(build_cmd(typed_args), timeout_seconds, context).await
+}
+
+fn escape_git_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| format!("'{}'", a.replace("'", "'\\''")))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -65,28 +81,14 @@ impl AgentTool for GitDiffTool {
         "Shows changes for a specific file or the entire repository."
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GitDiffArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GitDiffArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
-        let typed_args: GitDiffArgs = serde_json::from_value(args.clone()).into_diagnostic()?;
-        let path = typed_args.path.unwrap_or_default();
-        let cmd = format!("git diff {}", path);
-        let exec_args = json!({ "command": cmd });
-        RunCommandTool.execute(&exec_args, context).await
+        parse_and_run_git::<GitDiffArgs>(args, context, None, |a| {
+            format!("git diff {}", a.path.unwrap_or_default())
+        })
+        .await
     }
 }
 
@@ -110,32 +112,14 @@ impl AgentTool for GitCommitTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GitCommitArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GitCommitArgs>(self)
     }
 
     async fn execute(&self, args: &Value, context: ToolContext) -> Result<String> {
         let typed_args: GitCommitArgs = serde_json::from_value(args.clone()).into_diagnostic()?;
-        let message = typed_args.message;
+        run_git_command("git add .".to_string(), Some(30), context.clone()).await?;
 
-        let add_args = json!({ "command": "git add .", "timeout_seconds": 30 });
-        RunCommandTool.execute(&add_args, context.clone()).await?;
-
-        // Use shell escaping or array-based approach via git_action logic if possible
-        // For now, we'll use a safer format or just use GitActionTool logic
-        let commit_args = json!({ "args": ["commit", "-m", &message] });
+        let commit_args = json!({ "args": ["commit", "-m", &typed_args.message] });
         GitActionTool.execute(&commit_args, context).await
     }
 }
@@ -160,38 +144,13 @@ impl AgentTool for GitActionTool {
         true
     }
     fn tool_info(&self) -> ToolInfo {
-        let mut settings = schemars::generate::SchemaSettings::draft07();
-        settings.inline_subschemas = true;
-        let payload = settings
-            .into_generator()
-            .into_root_schema_for::<GitActionArgs>();
-
-        ToolInfo {
-            tool_type: ToolType::Function,
-            function: ToolFunctionInfo {
-                name: self.name().to_string(),
-                description: self.description().to_string(),
-                parameters: payload,
-            },
-        }
+        crate::tools::build_tool_info::<GitActionArgs>(self)
     }
 
     async fn execute(&self, json_args: &Value, context: ToolContext) -> Result<String> {
-        let typed_args: GitActionArgs =
-            serde_json::from_value(json_args.clone()).into_diagnostic()?;
-        let string_args = typed_args.args;
-
-        // Escape args for shell execution
-        let safe_cmd = format!(
-            "git {}",
-            string_args
-                .iter()
-                .map(|a| format!("'{}'", a.replace("'", "'\\''")))
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
-
-        let exec_args = json!({ "command": safe_cmd, "timeout_seconds": 60 });
-        RunCommandTool.execute(&exec_args, context).await
+        parse_and_run_git::<GitActionArgs>(json_args, context, Some(60), |a| {
+            format!("git {}", escape_git_args(&a.args))
+        })
+        .await
     }
 }

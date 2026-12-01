@@ -54,7 +54,7 @@ pub async fn read_file(
 
 #[skg_tool(
     name = "write_file",
-    description = "Writes content to a file, creating directories if needed. Overwrites existing content."
+    description = "Creates NEW files on disk. DO NOT use this tool to modify or edit existing source files (> 30 lines); you MUST call replace_file_content or multi_edit for targeted edits to preserve full file integrity."
 )]
 pub async fn write_file(
     path: String,
@@ -227,11 +227,18 @@ pub async fn search_files(
 
 // ── diff_files ─────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "diff_files",
-    description = "Generates a unified diff between two local files. Useful for comparing versions or verifying changes."
-)]
-pub async fn diff_files(
+skg_sync_tool! {
+    struct: DiffFilesTool,
+    name: "diff_files",
+    description: "Generates a unified diff between two local files. Useful for comparing versions or verifying changes.",
+    fn: diff_files(
+        file1: String,
+        file2: String,
+        @ctx
+    )
+}
+
+pub fn diff_files(
     file1: String,
     file2: String,
     _ctx: &ToolCallContext,
@@ -350,14 +357,12 @@ pub async fn patch_file(
         }
 
         let mut new_lines = Vec::new();
-        for i in 1..start_line {
-            if i - 1 < lines.len() {
-                new_lines.push(lines[i - 1].to_string());
-            }
+        for line in lines.iter().take(start_line.saturating_sub(1)) {
+            new_lines.push((*line).to_string());
         }
         new_lines.push(content);
-        for i in (end_line + 1)..=lines.len() {
-            new_lines.push(lines[i - 1].to_string());
+        for line in lines.iter().skip(end_line) {
+            new_lines.push((*line).to_string());
         }
 
         let final_content = new_lines.join("\n") + "\n";
@@ -564,11 +569,17 @@ pub async fn rename_file(
 
 // ── extract_and_write ─────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "extract_and_write",
-    description = "Internal recovery tool. Extracts content from the assistant's previous turn and writes it to a file. Use this when write_file fails or is redirected."
-)]
-pub async fn extract_and_write(
+skg_sync_tool! {
+    struct: ExtractAndWriteTool,
+    name: "extract_and_write",
+    description: "Internal recovery tool. Extracts content from the assistant's previous turn and writes it to a file. Use this when write_file fails or is redirected.",
+    fn: extract_and_write(
+        path: String,
+        @ctx
+    )
+}
+
+pub fn extract_and_write(
     path: String,
     ctx: &ToolCallContext,
 ) -> Result<serde_json::Value, ToolError> {
@@ -588,8 +599,10 @@ pub async fn extract_and_write(
 
     for msg in history.iter().rev() {
         if msg.role == MessageRole::Assistant {
-            if let Some(cap) = re_markdown.captures(&msg.content) {
-                let content = cap.get(1).unwrap().as_str();
+            if let Some(cap) = re_markdown.captures(&msg.content)
+                && let Some(m) = cap.get(1)
+            {
+                let content = m.as_str();
                 fs::create_dir_all(
                     PathBuf::from(&path_owned)
                         .parent()
@@ -605,10 +618,11 @@ pub async fn extract_and_write(
                 )));
             }
 
-            if let Some(cap) = re_json.captures(&msg.content) {
-                let content = crate::tools::file::normalize_escaped_file_content(
-                    cap.get(1).unwrap().as_str().to_string(),
-                );
+            if let Some(cap) = re_json.captures(&msg.content)
+                && let Some(m) = cap.get(1)
+            {
+                let content =
+                    crate::tools::file::normalize_escaped_file_content(m.as_str().to_string());
                 fs::create_dir_all(
                     PathBuf::from(&path_owned)
                         .parent()

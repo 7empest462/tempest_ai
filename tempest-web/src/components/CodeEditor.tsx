@@ -1,5 +1,7 @@
+import { useRef } from 'react';
 import Editor, { loader } from '@monaco-editor/react';
 import { useStore } from '../store';
+import { CodeBreadcrumbs } from './CodeBreadcrumbs';
 import * as monaco from 'monaco-editor';
 
 // Configure Monaco to load from local assets served by Vite
@@ -8,7 +10,8 @@ loader.config({
 });
 
 export function CodeEditor() {
-  const { activeFile, setEditorFocused, isFileEditable } = useStore();
+  const { activeFile, setEditorFocused, isFileEditable, monacoSettings } = useStore();
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
 
   if (!activeFile) {
     return (
@@ -56,8 +59,6 @@ export function CodeEditor() {
     txt: 'plaintext',
   };
 
-  const monacoSettings = useStore(state => state.monacoSettings);
-
   const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
     readOnly: !isFileEditable,
     minimap: { enabled: monacoSettings.minimap },
@@ -73,55 +74,73 @@ export function CodeEditor() {
   };
   const language = extMap[activeFile.ext.toLowerCase()] || 'plaintext';
 
+  const handleJumpToLine = (line: number) => {
+    if (editorRef.current) {
+      editorRef.current.revealLineInCenter(line);
+      editorRef.current.setPosition({ lineNumber: line, column: 1 });
+      editorRef.current.focus();
+    }
+  };
+
   return (
     <div
-      className="flex-1 w-full h-full"
+      className="flex-1 w-full h-full flex flex-col overflow-visible relative"
       onFocus={() => setEditorFocused(true)}
       onBlur={() => setEditorFocused(false)}
     >
-      <Editor
-        height="100%"
-        language={language}
-        theme={monacoSettings.theme || 'vs-dark'}
-        value={activeFile.content}
-        onChange={(val) => useStore.getState().updateActiveFileContent(val || '')}
-        beforeMount={(monaco) => {
-          if (!monaco.languages.getLanguages().some((lang: any) => lang.id === 'toml')) {
-            monaco.languages.register({ id: 'toml' });
-            monaco.languages.setMonarchTokensProvider('toml', {
-              defaultToken: '',
-              tokenPostfix: '.toml',
-              keywords: ['true', 'false'],
-              tokenizer: {
-                root: [
-                  [/\[[^\]]+\]/, 'metatag'],
-                  [/[a-zA-Z0-9_-]+(?=\s*=)/, 'attribute.name'],
-                  [/(=)/, 'operator'],
-                  [
-                    /[a-zA-Z_]\w*/,
-                    {
-                      cases: {
-                        '@keywords': 'keyword',
-                        '@default': 'identifier',
-                      },
-                    },
-                  ],
-                  [/#.*$/, 'comment'],
-                  [/\d+(\.\d+)?/, 'number'],
-                  [/"([^"\\]|\\.)*"/, 'string'],
-                  [/'([^'\\]|\\.)*'/, 'string'],
-                ],
-              },
-            });
-          }
-        }}
-        options={editorOptions}
-        loading={
-          <div className="text-accent animate-pulse font-mono text-sm p-4">
-            Loading editor...
-          </div>
-        }
+      {/* 🍞 Code Symbol Breadcrumbs */}
+      <CodeBreadcrumbs
+        filePath={activeFile.name}
+        content={activeFile.content}
+        onJumpToLine={handleJumpToLine}
       />
+
+      <div className="flex-1 w-full min-h-0">
+        <Editor
+          height="100%"
+          language={language}
+          theme={monacoSettings.theme || 'vs-dark'}
+          value={activeFile.content}
+          onChange={(val) => useStore.getState().updateActiveFileContent(val || '')}
+          onMount={(editor) => {
+            editorRef.current = editor;
+          }}
+          beforeMount={(monaco) => {
+            if (!monaco.languages.getLanguages().some((lang: any) => lang.id === 'toml')) {
+              monaco.languages.register({ id: 'toml' });
+              monaco.languages.setMonarchTokensProvider('toml', {
+                defaultToken: '',
+                tokenPostfix: '.toml',
+                keywords: ['true', 'false'],
+                tokenizer: {
+                  root: [
+                    [/\[[^\]]+\]/, 'metatag'],
+                    [/[a-zA-Z0-9_-]+(?=\s*=)/, 'attribute.name'],
+                    [/(=)/, 'operator'],
+                    [
+                      /[a-zA-Z_]\w*/,
+                      {
+                        cases: {
+                          '@keywords': 'keyword',
+                          '@default': 'identifier',
+                        },
+                      },
+                    ],
+                    [/#.*$/, 'comment'],
+                    [/\d+(\.\d+)?/, 'number'],
+                    [/"([^"\\]|\\.)*"/, 'string'],
+                    [/'([^'\\]|\\.)*'/, 'string'],
+                  ],
+                },
+              });
+            }
+          }}
+          options={editorOptions}
+          loading={
+            <div className="text-accent animate-pulse font-mono text-sm p-4">Loading editor...</div>
+          }
+        />
+      </div>
     </div>
   );
 }

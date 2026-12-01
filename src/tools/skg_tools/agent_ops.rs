@@ -3,7 +3,6 @@
 // ==========================================
 // Replaces the legacy AgentTool agent_ops tools.
 
-use colored::Colorize;
 use ollama_rs::generation::chat::{ChatMessage, MessageRole};
 use skg_tool::{ToolCallContext, ToolError};
 use skg_tool_macro::skg_tool;
@@ -55,14 +54,8 @@ pub async fn ask_user(
     }
 
     // 🚑 CLI FALLBACK (if TUI is not running or channel is dead)
-    use std::io::{self, Write};
-    println!(
-        "\n{} \n{}",
-        "❓ Agent Question:".yellow().bold(),
-        question.cyan()
-    );
-    print!(">> ");
-    let _ = io::stdout().flush();
+    use std::io;
+    let _ = crate::tools::agent_ops::prompt_cli_question(&mut io::stdout(), &question);
 
     let mut input = String::new();
     if io::stdin().read_line(&mut input).is_ok() {
@@ -204,11 +197,17 @@ pub async fn update_task_context(
 
 // ── query_schema ───────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "query_schema",
-    description = "META-TOOL: Inspects the agent's current capabilities. Returns a list of all available tools and their descriptions. Use this if you are unsure what tools you have or if a tool call returns 'unknown'."
-)]
-pub async fn query_schema(
+skg_sync_tool! {
+    struct: QuerySchemaTool,
+    name: "query_schema",
+    description: "META-TOOL: Inspects the agent's current capabilities. Returns a list of all available tools and their descriptions. Use this if you are unsure what tools you have or if a tool call returns 'unknown'.",
+    fn: query_schema(
+        tool_name: Option<String>,
+        @ctx
+    )
+}
+
+pub fn query_schema(
     tool_name: Option<String>,
     ctx: &ToolCallContext,
 ) -> Result<serde_json::Value, ToolError> {
@@ -249,11 +248,14 @@ pub async fn query_schema(
 
 // ── no_op ──────────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "no_op",
-    description = "Does nothing. Use this when you just want to think or continue planning without taking any action."
-)]
-pub async fn no_op() -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: NoOpTool,
+    name: "no_op",
+    description: "Does nothing. Use this when you just want to think or continue planning without taking any action.",
+    fn: no_op()
+}
+
+pub fn no_op() -> Result<serde_json::Value, ToolError> {
     Ok(serde_json::Value::String(
         "No operation performed. Continuing in planning mode.".to_string(),
     ))

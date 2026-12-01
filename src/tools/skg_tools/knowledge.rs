@@ -8,11 +8,14 @@ use skg_tool_macro::skg_tool;
 
 // ── list_skills ────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "list_skills",
-    description = "List all available skills from ~/.tempest/skills/. Skills are reusable, step-by-step recipes for common tasks."
-)]
-pub async fn list_skills() -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: ListSkillsTool,
+    name: "list_skills",
+    description: "List all available skills from ~/.tempest/skills/. Skills are reusable, step-by-step recipes for common tasks.",
+    fn: list_skills()
+}
+
+pub fn list_skills() -> Result<serde_json::Value, ToolError> {
     let skills = crate::skills::load_skills();
     if skills.is_empty() {
         Ok(serde_json::Value::String("No skills found in ~/.tempest/skills/. Create a .md file with YAML frontmatter (name, description) and markdown instructions to add a skill.".to_string()))
@@ -28,11 +31,14 @@ pub async fn list_skills() -> Result<serde_json::Value, ToolError> {
 
 // ── recall_skill ───────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "recall_skill",
-    description = "Recall the full instructions of a specific skill by name. Use this to follow a predefined recipe for a task."
-)]
-pub async fn recall_skill(name: String) -> Result<serde_json::Value, ToolError> {
+skg_sync_tool! {
+    struct: RecallSkillTool,
+    name: "recall_skill",
+    description: "Recall the full instructions of a specific skill by name. Use this to follow a predefined recipe for a task.",
+    fn: recall_skill(name: String)
+}
+
+pub fn recall_skill(name: String) -> Result<serde_json::Value, ToolError> {
     let skills = crate::skills::load_skills();
     if let Some(skill) = skills.iter().find(|s| s.name == name) {
         Ok(serde_json::Value::String(format!(

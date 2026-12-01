@@ -7,15 +7,16 @@ pub fn get_env() -> &'static Environment<'static> {
     ENV.get_or_init(|| {
         let mut env = Environment::new();
 
-        // Register templates
-        env.add_template(
-            "system_prompt",
-            "{{ base }}\n\nOPERATING SYSTEM: {{ os_name }}\n\n{{ tail }}"
-        ).unwrap();
-
-        env.add_template(
-            "editor_context",
-            r#"### [EDITOR GROUND TRUTH] ###
+        // Register templates; any registration failure leaves the template absent so
+        // `env.get_template(...)` returns `Err(minijinja::Error)` to callers.
+        for (name, src) in [
+            (
+                "system_prompt",
+                "{{ base }}\n\nOPERATING SYSTEM: {{ os_name }}\n\n{{ tail }}",
+            ),
+            (
+                "editor_context",
+                r#"### [EDITOR GROUND TRUTH] ###
 - ACTIVE FILE: {{ file_name }}
 - FULL PATH: {{ file_path }}
 - LANGUAGE: {{ language }}
@@ -27,19 +28,23 @@ pub fn get_env() -> &'static Environment<'static> {
 {{ fence }}
 ### [END EDITOR CONTEXT] ###
 
-"#
-        ).unwrap();
-
-        env.add_template(
-            "historical_context",
-            r#"### [RETRIEVED HISTORICAL CONTEXT] (Similarity >= 70%) ###
+"#,
+            ),
+            (
+                "historical_context",
+                r#"### [RETRIEVED HISTORICAL CONTEXT] (Similarity >= 70%) ###
 To help you maintain continuity, here are relevant details retrieved from your long-term conversation history:
 {% for memory in memories %}{{ memory }}
 {% if not loop.last %}---
 {% endif %}{% endfor %}### [END HISTORICAL CONTEXT] ###
 
-"#
-        ).unwrap();
+"#,
+            ),
+        ] {
+            if let Err(e) = env.add_template(name, src) {
+                tracing::error!("Failed to register template '{}': {}", name, e);
+            }
+        }
 
         env
     })

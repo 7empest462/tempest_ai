@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit, OsRng},
@@ -12,12 +10,12 @@ const SALT: &[u8] = b"tempest_ai_v1_salt";
 const NONCE_SIZE: usize = 12;
 
 /// Derive a 256-bit key from a passphrase using Argon2id
-pub fn derive_key(passphrase: &str) -> Zeroizing<[u8; 32]> {
+pub fn derive_key(passphrase: &str) -> Result<Zeroizing<[u8; 32]>> {
     let mut key = Zeroizing::new([0u8; 32]);
     Argon2::default()
         .hash_password_into(passphrase.as_bytes(), SALT, key.as_mut())
-        .expect("Argon2 key derivation failed");
-    key
+        .map_err(|e| miette!("Argon2 key derivation failed: {}", e))?;
+    Ok(key)
 }
 
 /// Encrypt data using AES-256-GCM with a pre-derived 256-bit key
@@ -54,8 +52,11 @@ pub fn decrypt_history_with_key(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> 
     let cipher =
         Aes256Gcm::new_from_slice(key).map_err(|e| miette!("Cipher init failed: {}", e))?;
 
-    let nonce = Nonce::from_slice(&data[..NONCE_SIZE]);
-    let ciphertext = &data[NONCE_SIZE..];
+    let (Some(nonce_slice), Some(ciphertext)) = (data.get(..NONCE_SIZE), data.get(NONCE_SIZE..))
+    else {
+        return Err(miette!("Encrypted data too short to contain nonce"));
+    };
+    let nonce = Nonce::from_slice(nonce_slice);
 
     let plaintext = cipher
         .decrypt(nonce, ciphertext)
@@ -66,12 +67,12 @@ pub fn decrypt_history_with_key(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>> 
 
 /// Encrypt data using AES-256-GCM with an Argon2-derived key
 pub fn encrypt_history(data: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let key = derive_key(passphrase);
+    let key = derive_key(passphrase)?;
     encrypt_history_with_key(data, &key)
 }
 
 /// Decrypt data using AES-256-GCM with an Argon2-derived key
 pub fn decrypt_history(data: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let key = derive_key(passphrase);
+    let key = derive_key(passphrase)?;
     decrypt_history_with_key(data, &key)
 }

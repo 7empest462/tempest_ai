@@ -3,7 +3,6 @@
 // ==========================================
 
 use skg_tool::{ToolCallContext, ToolError};
-use skg_tool_macro::skg_tool;
 use std::fs;
 use std::path::Path;
 
@@ -86,11 +85,18 @@ fn walk_project_tree(dir: &Path, prefix: &str, depth: usize, state: &mut TreeWal
 
 // ── tree ───────────────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "tree",
-    description = "Shows a recursive directory tree view. Excludes hidden directories and common noise (node_modules, target, .git) by default."
-)]
-pub async fn tree(
+skg_sync_tool! {
+    struct: TreeTool,
+    name: "tree",
+    description: "Shows a recursive directory tree view. Excludes hidden directories and common noise (node_modules, target, .git) by default.",
+    fn: tree(
+        path: String,
+        max_depth: Option<u64>,
+        @ctx
+    )
+}
+
+pub fn tree(
     path: String,
     max_depth: Option<u64>,
     _ctx: &ToolCallContext,
@@ -122,11 +128,17 @@ pub async fn tree(
 
 // ── project_atlas ──────────────────────────────────────────────────────────────
 
-#[skg_tool(
-    name = "project_atlas",
-    description = "📍 SYSTEM MAP: Generates/reads the local '.tempest_atlas.md' file. This is a NATIVE tool; do not attempt to call external 'atlas' binaries or Python scripts (e.g., /usr/bin/atlas_cli.py)."
-)]
-pub async fn project_atlas(
+skg_sync_tool! {
+    struct: ProjectAtlasTool,
+    name: "project_atlas",
+    description: "📍 SYSTEM MAP: Generates/reads the local '.tempest_atlas.md' file. This is a NATIVE tool; do not attempt to call external 'atlas' binaries or Python scripts (e.g., /usr/bin/atlas_cli.py).",
+    fn: project_atlas(
+        action: String,
+        @ctx
+    )
+}
+
+pub fn project_atlas(
     action: String,
     ctx: &ToolCallContext,
 ) -> Result<serde_json::Value, ToolError> {
@@ -186,11 +198,12 @@ pub async fn project_atlas(
 
             tokio::spawn(async move {
                 let b = backend.read().await;
+                let err_tx = tx.clone();
                 if let Err(e) =
                     crate::tools::atlas::run_semantic_indexing(&b, brain, &brain_path, true, tx)
                         .await
                 {
-                    eprintln!("❌ Background indexing FAILED: {}", e);
+                    crate::tools::atlas::notify_indexing_failure(err_tx, e).await;
                 }
             });
 
