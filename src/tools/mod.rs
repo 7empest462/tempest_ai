@@ -180,6 +180,7 @@ pub mod developer;
 pub mod editing;
 pub mod execution;
 pub mod file;
+#[cfg(feature = "game-master")]
 pub mod game_master;
 pub mod git;
 pub mod knowledge;

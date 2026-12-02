@@ -32,18 +32,20 @@ export function useNexusSocket() {
     let reconnectTimer: any;
 
     const connect = () => {
-      const socket = new WebSocket('ws://localhost:8080/ws');
+      const wsUrl = import.meta.env.PROD
+        ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+        : 'ws://localhost:8080/ws';
+      const socket = new WebSocket(wsUrl);
       socketRef.current = socket;
 
       socket.onopen = () => {
         console.log('📡 [NEXUS]: Connection established.');
         const store = useStore.getState();
         store.setConnected(true);
-        // Dispatch event to fetch explorer, history, memories, and social graph
+        // Dispatch event to fetch explorer, history, and memories
         sendNexus('ListFiles', { path: '.' });
         sendNexus('GetHistory', {});
         sendNexus('GetMemories', {});
-        sendNexus('GetSocialGraph', {});
       };
 
       socket.onerror = (err) => {
@@ -145,14 +147,20 @@ export function useNexusSocket() {
           playTerminalBurstSound();
           window.dispatchEvent(new CustomEvent('terminal-output', { detail: msg.payload.data }));
           break;
-        case 'BackendInfo':
+        case 'BackendInfo': {
+          const features: string[] = msg.payload.features || [];
           store.setBackendInfo(
             msg.payload.backend,
             msg.payload.planner,
             msg.payload.executor,
-            msg.payload.verifier
+            msg.payload.verifier,
+            features
           );
+          if (features.includes('game-master')) {
+            sendNexus('GetSocialGraph', {});
+          }
           break;
+        }
         case 'AgentStateChange':
           store.setAgentPhase(msg.payload.state);
           if (msg.payload.state === 'Done') {

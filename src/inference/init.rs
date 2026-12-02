@@ -72,15 +72,22 @@ async fn build_ollama_client(
 }
 
 fn init_bridge_with_provider(
+    mode: AgentMode,
     provider: crate::ai_bridge::ModelProvider,
     model_str: String,
+    embedding_model: Option<String>,
 ) -> Result<(Backend, String)> {
     let models: Vec<String> = model_str
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let bridge = crate::ai_bridge::TempestAiBridge::new(provider, models)?;
+    let bridge = crate::ai_bridge::TempestAiBridge::with_mode(
+        mode,
+        provider,
+        models,
+        embedding_model.filter(|m| !m.trim().is_empty() && m != "mxbai-embed-large"),
+    )?;
     Ok((Backend::Bridge(bridge), model_str))
 }
 
@@ -343,10 +350,12 @@ pub(super) async fn init_backend(config: BackendConfig) -> Result<(Backend, Stri
         AgentMode::Bridge => {
             let url = config
                 .base_url
-                .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
+                .unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string());
             init_bridge_with_provider(
+                AgentMode::Bridge,
                 crate::ai_bridge::ModelProvider::Ollama { base_url: url },
                 config.model,
+                config.embedding_model,
             )
         }
         AgentMode::LMStudio => {
@@ -354,11 +363,13 @@ pub(super) async fn init_backend(config: BackendConfig) -> Result<(Backend, Stri
                 .base_url
                 .unwrap_or_else(|| "http://127.0.0.1:1234/v1".to_string());
             init_bridge_with_provider(
+                AgentMode::LMStudio,
                 crate::ai_bridge::ModelProvider::OpenAI {
                     api_key: "lm-studio".to_string(),
                     base_url: Some(url),
                 },
                 config.model,
+                config.embedding_model,
             )
         }
         AgentMode::Kalosm => init_kalosm_backend(config).await,
@@ -372,13 +383,64 @@ pub(super) async fn init_backend(config: BackendConfig) -> Result<(Backend, Stri
             let tx_opt = config.event_tx.lock().clone();
             emit_backend_status(
                 &tx_opt,
-                "🚀 Connecting to Google Gemini API (OpenAI Compat)...".to_string(),
+                "🚀 Connecting to Google Gemini API...".to_string(),
                 Some("🚀 Connecting to Google Gemini API...".to_string()),
             )
             .await;
             init_bridge_with_provider(
+                AgentMode::Gemini,
                 crate::ai_bridge::ModelProvider::Gemini { api_key },
                 config.model,
+                None,
+            )
+        }
+        AgentMode::OpenAI => {
+            let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
+            if api_key.is_empty() {
+                return Err(miette!(
+                    "OPENAI_API_KEY environment variable is missing or empty."
+                ));
+            }
+            init_bridge_with_provider(
+                AgentMode::OpenAI,
+                crate::ai_bridge::ModelProvider::OpenAI {
+                    api_key,
+                    base_url: config.base_url,
+                },
+                config.model,
+                None,
+            )
+        }
+        AgentMode::Anthropic => {
+            let api_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
+            if api_key.is_empty() {
+                return Err(miette!(
+                    "ANTHROPIC_API_KEY environment variable is missing or empty."
+                ));
+            }
+            let workspace_id = std::env::var("ANTHROPIC_WORKSPACE_ID").ok();
+            init_bridge_with_provider(
+                AgentMode::Anthropic,
+                crate::ai_bridge::ModelProvider::Anthropic {
+                    api_key,
+                    workspace_id,
+                },
+                config.model,
+                None,
+            )
+        }
+        AgentMode::OpenRouter => {
+            let api_key = std::env::var("OPENROUTER_API_KEY").unwrap_or_default();
+            if api_key.is_empty() {
+                return Err(miette!(
+                    "OPENROUTER_API_KEY environment variable is missing or empty."
+                ));
+            }
+            init_bridge_with_provider(
+                AgentMode::OpenRouter,
+                crate::ai_bridge::ModelProvider::OpenRouter { api_key },
+                config.model,
+                None,
             )
         }
     }

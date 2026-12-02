@@ -6,9 +6,13 @@ use std::sync::Arc;
 use sysinfo::System;
 
 use super::history::reconstruct_web_history;
-use super::server::{broadcast_response, send_nexus_response};
+#[cfg(feature = "game-master")]
+use super::server::broadcast_response;
+use super::server::send_nexus_response;
 use super::types::{NexusRequest, NexusResponse, NexusState};
-use super::{ws_chat, ws_fs, ws_gamemaster};
+#[cfg(feature = "game-master")]
+use super::ws_gamemaster;
+use super::{ws_chat, ws_fs};
 
 fn spawn_socket_forwarders(
     mut sender: futures::stream::SplitSink<WebSocket, Message>,
@@ -78,11 +82,20 @@ fn spawn_socket_telemetry(ws_tx_tele: tokio::sync::mpsc::Sender<Message>) {
 }
 
 async fn send_initial_socket_state(state: &NexusState, ws_tx: &tokio::sync::mpsc::Sender<Message>) {
+    #[allow(
+        unused_mut,
+        reason = "Mutated conditionally when optional Cargo features such as game-master are enabled"
+    )]
+    let mut features = Vec::new();
+    #[cfg(feature = "game-master")]
+    features.push("game-master".to_string());
+
     let backend_info = NexusResponse::BackendInfo {
         backend: state.backend_id.clone(),
         planner: state.planner_model.clone(),
         executor: state.executor_model.clone(),
         verifier: state.verifier_model.clone(),
+        features: Some(features),
     };
     send_nexus_response(ws_tx, &backend_info).await;
 
@@ -93,6 +106,7 @@ async fn send_initial_socket_state(state: &NexusState, ws_tx: &tokio::sync::mpsc
     send_nexus_response(ws_tx, &history_res).await;
 }
 
+#[cfg(feature = "game-master")]
 async fn dispatch_gamemaster_request(
     req: NexusRequest,
     state: &Arc<NexusState>,
@@ -203,7 +217,12 @@ async fn dispatch_fs_or_gm_request(
         NexusRequest::SearchFiles { query, path } => {
             ws_fs::handle_search_files(ws_tx.clone(), query, path);
         }
+        #[cfg(feature = "game-master")]
         other => dispatch_gamemaster_request(other, state, ws_tx).await,
+        #[cfg(not(feature = "game-master"))]
+        _ => {
+            let _ = state;
+        }
     }
 }
 

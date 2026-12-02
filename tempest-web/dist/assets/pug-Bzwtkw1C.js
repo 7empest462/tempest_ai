@@ -1,0 +1,1 @@
+import{$t as e,Qt as t}from"./vendor-monaco-J7f7wzaP.js";export{t as conf,e as language};

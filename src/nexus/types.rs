@@ -73,33 +73,40 @@ pub enum NexusRequest {
     ReviewApprove {},
     ReviewReject {},
     /// AI Game Master command: sends a WorldSpec JSON payload to the Forge plugin.
+    #[cfg(feature = "game-master")]
     GameMasterCommand {
         #[ts(type = "any")]
         spec: serde_json::Value,
     },
     /// Player telemetry received from the Forge plugin (forwarded to Game Master).
+    #[cfg(feature = "game-master")]
     PlayerTelemetryReport {
         #[ts(type = "any")]
         telemetry: serde_json::Value,
     },
     /// In-game player chat prompt sent from the Comm Terminal to Tempest AI.
+    #[cfg(feature = "game-master")]
     PlayerChatPrompt {
         prompt: String,
         #[ts(type = "any")]
         context: serde_json::Value,
     },
     /// In-game chat response or directive message from Web Studio to in-game Comm Terminal.
+    #[cfg(feature = "game-master")]
     SendCommMessage {
         sender: String,
         text: String,
     },
     /// Request the complete Living Tri-Species Social Graph & Story Arcs.
+    #[cfg(feature = "game-master")]
     GetSocialGraph {},
     /// Generate a dynamic multi-stage branching story campaign from a prompt.
+    #[cfg(feature = "game-master")]
     GenerateStoryArc {
         prompt: String,
     },
     /// Record an in-game action or gossip into the social memory store.
+    #[cfg(feature = "game-master")]
     RecordSocialEvent {
         target_npc: Option<String>,
         target_faction: Option<String>,
@@ -108,11 +115,13 @@ pub enum NexusRequest {
         delta_trust: i32,
     },
     /// Generate a dynamic dialogue greeting and disposition for an NPC.
+    #[cfg(feature = "game-master")]
     NpcDialoguePrompt {
         npc_name: String,
     },
 }
 
+#[cfg(feature = "game-master")]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PlayerTelemetryData {
@@ -226,6 +235,9 @@ pub enum NexusResponse {
         planner: String,
         executor: String,
         verifier: String,
+        #[serde(default)]
+        #[ts(optional)]
+        features: Option<Vec<String>>,
     },
     AgentStateChange {
         state: String,
@@ -300,24 +312,29 @@ pub enum NexusResponse {
         files: Vec<WebFileDiff>,
     },
     /// Game Master WorldSpec command broadcast to the Forge plugin.
+    #[cfg(feature = "game-master")]
     GameMasterSpec {
         #[ts(type = "any")]
         spec: serde_json::Value,
     },
     /// Player telemetry snapshot from the running Bevy world.
+    #[cfg(feature = "game-master")]
     PlayerTelemetry(Box<PlayerTelemetryData>),
     /// In-game Comm Terminal chat message broadcast.
+    #[cfg(feature = "game-master")]
     CommMessage {
         sender: String,
         text: String,
         timestamp: String,
     },
     /// Living Tri-Species Social Graph & Story Arc snapshot.
+    #[cfg(feature = "game-master")]
     SocialGraphData {
         #[ts(type = "any")]
         graph: serde_json::Value,
     },
     /// Dynamic NPC dialogue greeting with personality and memory recall.
+    #[cfg(feature = "game-master")]
     NpcDialogueResponse {
         npc_name: String,
         greeting: String,
@@ -394,7 +411,9 @@ pub struct NexusState {
     pub tool_tx: Option<tokio::sync::mpsc::Sender<crate::tui::ToolResponse>>,
     pub stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub pending_review_checkpoints: std::sync::Arc<tokio::sync::Mutex<Option<usize>>>,
+    #[cfg(feature = "game-master")]
     pub social_store: std::sync::Arc<tokio::sync::Mutex<crate::social_memory::SocialMemoryStore>>,
+    #[cfg(feature = "game-master")]
     pub director:
         std::sync::Arc<tokio::sync::Mutex<crate::game_master_director::GameMasterDirector>>,
 }

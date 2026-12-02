@@ -1,0 +1,1 @@
+import{vr as e,yr as t}from"./vendor-monaco-J7f7wzaP.js";export{e as conf,t as language};

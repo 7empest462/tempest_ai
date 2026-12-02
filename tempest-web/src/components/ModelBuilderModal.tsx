@@ -21,11 +21,8 @@ export function ModelBuilderModal() {
 
   if (!isModelBuilderOpen) return null;
 
-  // Candidate GGUF LoRA adapter paths on system
+  // Candidate GGUF LoRA adapter paths in workspace
   const candidateAdapters = [
-    '/Volumes/Corsair_Lab/Home/.lmstudio/leliuga/all-MiniLM-L12-v2-GGUF/all-MiniLM-L12-v2.F16.gguf',
-    '/Volumes/Corsair_Lab/Home/.lmstudio/lmstudio-community/gemma-4-12B-it-QAT-GGUF/gemma-4-12B-it-QAT-Q4_0.gguf',
-    '/Volumes/Corsair_Lab/Home/.lmstudio/lmstudio-community/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q6_K.gguf',
     './adapters/security_auditor.gguf',
     './adapters/coder_lora.gguf',
     './adapters/rust_expert.gguf',

@@ -33,10 +33,14 @@ ctx_execution = 8192
 model = "llama3.2:3b"
 tool_engine = "legacy"
 
-# Optional cloud/backends — leave blank unless configured.
-# If set, ensure you keep any keys or paths private in your local config.toml.
-gemini_model = ""
-kalosm_model = ""
+# Optional cloud/backends — leave commented or blank unless configured.
+# API keys are read from GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or OPENROUTER_API_KEY.
+# gemini_model = "gemini-4-hydrogen"
+# openai_model = "gpt-6.2-sol"
+# anthropic_model = "claude-sonnet-5-5"
+# openrouter_model = "anthropic/claude-sonnet-5-5"
+# bridge_url = "http://127.0.0.1:11434/v1"
+# kalosm_model = ""
 
 # Storage and UI
 history_path = "history.json"

@@ -1,0 +1,16 @@
+[package]
+name = "tempest-game-master"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+license = "BSL-1.0"
+authors = ["7empest462"]
+description = "Optional AI Game Master, NPC social memory, and world-mutation schemas for Tempest Rising."
+
+[dependencies]
+rand = "0.10.1"
+rustc-hash = "2.1"
+schemars = "1.2.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+uuid = { version = "1.23", features = ["v4", "serde"] }

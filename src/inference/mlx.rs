@@ -113,10 +113,16 @@ fn build_mlx_request_builder(
         for tool in registry {
             let schema_val =
                 serde_json::to_value(&tool.function.parameters).unwrap_or(serde_json::json!({}));
-            let parameters = schema_val
-                .get("properties")
-                .and_then(|p| p.as_object())
-                .map(|props| props.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+            // Preserve the full JSON Schema (required, enum, $defs, types) instead of only `properties`.
+            let parameters = schema_val.as_object().map(|obj| {
+                let mut full: std::collections::HashMap<String, serde_json::Value> =
+                    obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                full.entry("type".to_string())
+                    .or_insert_with(|| serde_json::json!("object"));
+                full.entry("properties".to_string())
+                    .or_insert_with(|| serde_json::json!({}));
+                full
+            });
             mistral_tools.push(Tool {
                 tp: ToolType::Function,
                 function: Function {
@@ -337,8 +343,39 @@ struct MlxLoopState<'a> {
     full_content: &'a mut String,
     reasoning_content: &'a mut String,
     native_tool_calls: &'a mut Vec<ToolCall>,
+    pending_tool_deltas: &'a mut std::collections::BTreeMap<usize, (String, String)>,
     last_segments: &'a mut Vec<String>,
     last_thinking_segments: &'a mut Vec<String>,
+}
+
+fn finalize_mlx_tool_deltas(
+    pending_tool_deltas: std::collections::BTreeMap<usize, (String, String)>,
+    full_content: &mut String,
+    request: &ChatRequest,
+    native_tool_calls: &mut Vec<ToolCall>,
+) {
+    for (_, (name, raw_args)) in pending_tool_deltas {
+        if name.is_empty() {
+            continue;
+        }
+        let escaped_args = crate::overwatch::escape_json_control_chars(&raw_args);
+        let arguments = serde_json::from_str::<serde_json::Value>(&escaped_args)
+            .or_else(|_| {
+                let repaired = crate::overwatch::repair_json_str(&escaped_args);
+                serde_json::from_str::<serde_json::Value>(&repaired)
+            })
+            .unwrap_or_else(|_| serde_json::json!({}));
+        let mapped_call = ToolCall {
+            function: ToolCallFunction { name, arguments },
+        };
+        append_native_tool_call(
+            mapped_call,
+            full_content,
+            &request.event_tx,
+            &request.on_tool_call,
+            native_tool_calls,
+        );
+    }
 }
 
 fn handle_mlx_stream_chunk(
@@ -354,21 +391,16 @@ fn handle_mlx_stream_chunk(
         loop_state.state.is_thinking = false;
         send_event(&request.event_tx, AgentEvent::Thinking(None));
         for call in tool_calls {
-            let escaped_args =
-                crate::overwatch::escape_json_control_chars(&call.function.arguments);
-            let mapped_call = ToolCall {
-                function: ToolCallFunction {
-                    name: call.function.name.clone(),
-                    arguments: serde_json::from_str(&escaped_args).unwrap_or(serde_json::json!({})),
-                },
-            };
-            append_native_tool_call(
-                mapped_call,
-                loop_state.full_content,
-                &request.event_tx,
-                &request.on_tool_call,
-                loop_state.native_tool_calls,
-            );
+            let entry = loop_state
+                .pending_tool_deltas
+                .entry(call.index)
+                .or_default();
+            if !call.function.name.is_empty() {
+                entry.0 = call.function.name.clone();
+            }
+            if !call.function.arguments.is_empty() {
+                entry.1.push_str(&call.function.arguments);
+            }
         }
     }
 
@@ -419,7 +451,12 @@ fn handle_mlx_stream_chunk(
         {
             return true;
         }
-        if crate::overwatch::is_complete_tool_json(loop_state.full_content) {
+        // Only hard-stop on text-embedded tool JSON when the engine has not produced native
+        // tool calls; otherwise parallel native calls would be truncated mid-stream.
+        if loop_state.native_tool_calls.is_empty()
+            && loop_state.pending_tool_deltas.is_empty()
+            && crate::overwatch::is_complete_tool_json(loop_state.full_content)
+        {
             send_event(
                 &request.event_tx,
                 AgentEvent::SystemUpdate(
@@ -481,9 +518,6 @@ pub(super) async fn run_mlx_chat(
             "⚡ MLX Engine: Stream established, waiting for first token...".to_string(),
         )),
     );
-    if history.len() >= 5 {
-        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
-    }
 
     let mut state = ThinkStreamState::new(is_reasoning_model, is_reasoning_model);
     if state.is_thinking {
@@ -493,11 +527,14 @@ pub(super) async fn run_mlx_chat(
 
     let mut last_segments: Vec<String> = Vec::new();
     let mut last_thinking_segments: Vec<String> = Vec::new();
+    let mut pending_tool_deltas: std::collections::BTreeMap<usize, (String, String)> =
+        std::collections::BTreeMap::new();
     let mut loop_state = MlxLoopState {
         state: &mut state,
         full_content,
         reasoning_content,
         native_tool_calls,
+        pending_tool_deltas: &mut pending_tool_deltas,
         last_segments: &mut last_segments,
         last_thinking_segments: &mut last_thinking_segments,
     };
@@ -523,6 +560,13 @@ pub(super) async fn run_mlx_chat(
             _ => {}
         }
     }
+
+    finalize_mlx_tool_deltas(
+        pending_tool_deltas,
+        full_content,
+        request,
+        native_tool_calls,
+    );
 
     Ok(())
 }

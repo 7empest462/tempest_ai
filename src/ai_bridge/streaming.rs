@@ -98,13 +98,15 @@ impl StreamAccumulator {
                             && let Some(existing_name_val) = func.get("name")
                         {
                             let existing_name = existing_name_val.as_str().unwrap_or("");
-                            func.insert(
-                                "name".to_string(),
-                                serde_json::Value::String(format!(
-                                    "__idx_{}__{}",
-                                    resolved_idx, existing_name
-                                )),
-                            );
+                            if !existing_name.is_empty() {
+                                func.insert(
+                                    "name".to_string(),
+                                    serde_json::Value::String(format!(
+                                        "__idx_{}__{}",
+                                        resolved_idx, existing_name
+                                    )),
+                                );
+                            }
                         }
                     }
                 }
@@ -256,9 +258,10 @@ pub(super) async fn stream_chat_impl(
     bridge: &TempestAiBridge,
     messages: Vec<ollama_rs::generation::chat::ChatMessage>,
     tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
+    sampling: Option<crate::inference::SamplingConfig>,
 ) -> Result<Pin<Box<dyn Stream<Item = Result<serde_json::Value, miette::Report>> + Send>>> {
     let serialized_messages = serialize_chat_messages(&messages, &bridge.raw_history);
-    let body = build_bridge_chat_body(serialized_messages, tools, true);
+    let body = build_bridge_chat_body(serialized_messages, tools, true, sampling);
 
     let mut errors = Vec::new();
     for model in &bridge.models {
@@ -268,10 +271,8 @@ pub(super) async fn stream_chat_impl(
         }
 
         let url = format!("{}/chat/completions", bridge.base_url.trim_end_matches('/'));
-        let mut req = bridge.reqwest_client.post(url).json(&body_for_model);
-        if let Some(token) = &bridge.auth_token {
-            req = req.bearer_auth(token);
-        }
+        let req =
+            bridge.apply_auth_and_headers(bridge.reqwest_client.post(url).json(&body_for_model));
 
         match req.send().await {
             Ok(response) => {

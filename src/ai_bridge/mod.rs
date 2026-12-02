@@ -23,34 +23,65 @@ pub enum ModelProvider {
     Gemini {
         api_key: String,
     },
+    Anthropic {
+        api_key: String,
+        workspace_id: Option<String>,
+    },
+    OpenRouter {
+        api_key: String,
+    },
     MLX {
         base_url: Option<String>,
     },
 }
 
+#[derive(Clone)]
 pub struct TempestAiBridge {
+    pub mode: crate::inference::AgentMode,
     pub reqwest_client: reqwest::Client,
     pub models: Vec<String>,
     pub base_url: String,
     pub auth_token: Option<String>,
+    pub extra_headers: Vec<(String, String)>,
+    pub embedding_model: Option<String>,
     pub raw_history: Arc<Mutex<Vec<serde_json::Value>>>,
-}
-
-impl Clone for TempestAiBridge {
-    fn clone(&self) -> Self {
-        Self {
-            reqwest_client: self.reqwest_client.clone(),
-            models: self.models.clone(),
-            base_url: self.base_url.clone(),
-            auth_token: self.auth_token.clone(),
-            raw_history: std::sync::Arc::new(parking_lot::Mutex::new(Vec::new())),
-        }
-    }
 }
 
 impl TempestAiBridge {
     pub fn new(provider: ModelProvider, models: Vec<String>) -> Result<Self> {
+        let inferred_mode = match &provider {
+            ModelProvider::Gemini { .. } => crate::inference::AgentMode::Gemini,
+            ModelProvider::Anthropic { .. } => crate::inference::AgentMode::Anthropic,
+            ModelProvider::OpenRouter { .. } => crate::inference::AgentMode::OpenRouter,
+            ModelProvider::OpenAI { base_url, .. } => {
+                if base_url.is_some() {
+                    crate::inference::AgentMode::LMStudio
+                } else {
+                    crate::inference::AgentMode::OpenAI
+                }
+            }
+            ModelProvider::Ollama { .. } | ModelProvider::MLX { .. } => {
+                crate::inference::AgentMode::Bridge
+            }
+        };
+        Self::with_mode(inferred_mode, provider, models, None)
+    }
+
+    pub fn with_mode(
+        mode: crate::inference::AgentMode,
+        provider: ModelProvider,
+        models: Vec<String>,
+        embedding_model: Option<String>,
+    ) -> Result<Self> {
         let mut auth_token = None;
+        let mut extra_headers = Vec::new();
+        let default_embed = match &provider {
+            ModelProvider::Gemini { .. } => Some("text-embedding-004".to_string()),
+            ModelProvider::OpenAI { base_url, .. } if base_url.is_none() => {
+                Some("text-embedding-3-small".to_string())
+            }
+            _ => None,
+        };
         let base_url_str = match &provider {
             ModelProvider::Ollama { base_url } => base_url.clone(),
             ModelProvider::OpenAI { api_key, base_url } => {
@@ -63,18 +94,53 @@ impl TempestAiBridge {
                 auth_token = Some(api_key.clone());
                 "https://generativelanguage.googleapis.com/v1beta/openai/".to_string()
             }
+            ModelProvider::Anthropic {
+                api_key,
+                workspace_id,
+            } => {
+                auth_token = Some(api_key.clone());
+                if let Some(ws_id) = workspace_id.as_ref().filter(|s| !s.trim().is_empty()) {
+                    extra_headers.push(("anthropic-workspace-id".to_string(), ws_id.clone()));
+                }
+                "https://api.anthropic.com/v1".to_string()
+            }
+            ModelProvider::OpenRouter { api_key } => {
+                auth_token = Some(api_key.clone());
+                extra_headers.push((
+                    "HTTP-Referer".to_string(),
+                    "https://github.com/7empest462/tempest_ai".to_string(),
+                ));
+                extra_headers.push(("X-Title".to_string(), "Tempest AI".to_string()));
+                "https://openrouter.ai/api/v1".to_string()
+            }
             ModelProvider::MLX { base_url } => base_url
                 .clone()
                 .unwrap_or_else(|| "http://localhost:8000/v1".to_string()),
         };
 
         Ok(Self {
+            mode,
             reqwest_client: reqwest::Client::new(),
             models,
             base_url: base_url_str,
             auth_token,
+            extra_headers,
+            embedding_model: embedding_model.or(default_embed),
             raw_history: Arc::new(Mutex::new(Vec::new())),
         })
+    }
+
+    pub(super) fn apply_auth_and_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+    ) -> reqwest::RequestBuilder {
+        if let Some(token) = &self.auth_token {
+            req = req.bearer_auth(token);
+        }
+        for (k, v) in &self.extra_headers {
+            req = req.header(k, v);
+        }
+        req
     }
 
     pub async fn chat(
@@ -84,7 +150,7 @@ impl TempestAiBridge {
     ) -> Result<String> {
         let serialized_messages =
             serialization::serialize_chat_messages(&messages, &self.raw_history);
-        let body = build_bridge_chat_body(serialized_messages, tools, false);
+        let body = build_bridge_chat_body(serialized_messages, tools, false, None);
 
         let mut errors = Vec::new();
         for model in &self.models {
@@ -94,10 +160,8 @@ impl TempestAiBridge {
             }
 
             let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-            let mut req = self.reqwest_client.post(url).json(&body_for_model);
-            if let Some(token) = &self.auth_token {
-                req = req.bearer_auth(token);
-            }
+            let req =
+                self.apply_auth_and_headers(self.reqwest_client.post(url).json(&body_for_model));
 
             match req.send().await {
                 Ok(response) => {
@@ -148,22 +212,33 @@ impl TempestAiBridge {
         messages: Vec<ollama_rs::generation::chat::ChatMessage>,
         tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<serde_json::Value, miette::Report>> + Send>>> {
-        streaming::stream_chat_impl(self, messages, tools).await
+        streaming::stream_chat_impl(self, messages, tools, None).await
+    }
+
+    pub async fn stream_chat_with_sampling(
+        &self,
+        messages: Vec<ollama_rs::generation::chat::ChatMessage>,
+        tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
+        sampling: Option<crate::inference::SamplingConfig>,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<serde_json::Value, miette::Report>> + Send>>> {
+        streaming::stream_chat_impl(self, messages, tools, sampling).await
     }
 
     pub async fn generate_embeddings(&self, text: String) -> Result<Vec<f32>> {
         let mut errors = Vec::new();
-        for model in &self.models {
+        let candidate_models: Vec<String> = if let Some(embed) = &self.embedding_model {
+            vec![embed.clone()]
+        } else {
+            self.models.clone()
+        };
+        for model in &candidate_models {
             let url = format!("{}/embeddings", self.base_url.trim_end_matches('/'));
             let body = serde_json::json!({
                 "model": model,
                 "input": [text.clone()],
             });
 
-            let mut req = self.reqwest_client.post(&url).json(&body);
-            if let Some(token) = &self.auth_token {
-                req = req.bearer_auth(token);
-            }
+            let req = self.apply_auth_and_headers(self.reqwest_client.post(&url).json(&body));
 
             match req.send().await {
                 Ok(response) => {
@@ -221,11 +296,19 @@ pub(super) fn build_bridge_chat_body(
     serialized_messages: Vec<serde_json::Value>,
     tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
     stream: bool,
+    sampling: Option<crate::inference::SamplingConfig>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "messages": serialized_messages,
         "stream": stream,
     });
+
+    if let Some(s) = sampling
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.insert("temperature".to_string(), serde_json::json!(s.temperature));
+        obj.insert("top_p".to_string(), serde_json::json!(s.top_p));
+    }
 
     if let Some(t_vec) = tools {
         let ai_tools: Vec<serde_json::Value> = t_vec

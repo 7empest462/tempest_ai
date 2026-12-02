@@ -12730,6 +12730,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tempest-game-master"
+version = "0.4.0"
+dependencies = [
+ "rand 0.10.3",
+ "rustc-hash 2.1.3",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "uuid 1.29.2",
+]
+
+[[package]]
 name = "tempest-monitor"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12846,6 +12858,7 @@ dependencies = [
  "streaming-iterator",
  "syntect",
  "sysinfo 0.39.6",
+ "tempest-game-master",
  "tempest-monitor",
  "tempfile",
  "thiserror 2.0.21",

@@ -18,7 +18,7 @@ case $COMMAND in
 
     echo "→ Building Rust backend (main binary only)..."
     # Only build the main binary to avoid the heavy test_* binaries + LTO memory spike
-    cargo build --release --bin tempest_ai -j 2
+    cargo build --release --bin tempest_ai -j 2 "$@"
 
     echo "✅ Build complete."
     ;;

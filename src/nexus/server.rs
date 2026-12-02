@@ -170,9 +170,11 @@ fn build_nexus_state(
         tool_tx,
         stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         pending_review_checkpoints: Arc::new(tokio::sync::Mutex::new(None)),
+        #[cfg(feature = "game-master")]
         social_store: Arc::new(tokio::sync::Mutex::new(
             crate::social_memory::SocialMemoryStore::default(),
         )),
+        #[cfg(feature = "game-master")]
         director: Arc::new(tokio::sync::Mutex::new(
             crate::game_master_director::GameMasterDirector::default(),
         )),
@@ -190,12 +192,13 @@ pub async fn run_nexus(
     let state = build_nexus_state(agent, backend_id, b_tx.clone(), tool_tx);
     spawn_agent_event_forwarder(event_rx, b_tx);
 
-    let app = Router::new()
-        .route("/ws", get(ws_handler))
-        .route(
-            "/api/gamemaster",
-            axum::routing::post(gamemaster_post_handler),
-        )
+    let app = Router::new().route("/ws", get(ws_handler));
+    #[cfg(feature = "game-master")]
+    let app = app.route(
+        "/api/gamemaster",
+        axum::routing::post(gamemaster_post_handler),
+    );
+    let app = app
         .fallback(static_handler)
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -217,6 +220,7 @@ pub async fn run_nexus(
     }
 }
 
+#[cfg(feature = "game-master")]
 async fn gamemaster_post_handler(
     axum::extract::State(state): axum::extract::State<Arc<NexusState>>,
     axum::Json(spec): axum::Json<crate::game_master::WorldSpec>,

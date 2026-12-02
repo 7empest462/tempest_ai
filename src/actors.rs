@@ -183,7 +183,10 @@ fn compute_ai_ram_and_label(
         crate::inference::AgentMode::LMStudio => {
             (lmstudio_mem_bytes + tempest_mem_bytes) / 1024 / 1024
         }
-        crate::inference::AgentMode::Gemini => tempest_mem_bytes / 1024 / 1024,
+        crate::inference::AgentMode::Gemini
+        | crate::inference::AgentMode::OpenAI
+        | crate::inference::AgentMode::Anthropic
+        | crate::inference::AgentMode::OpenRouter => tempest_mem_bytes / 1024 / 1024,
         crate::inference::AgentMode::Kalosm => tempest_mem_bytes / 1024 / 1024,
     };
 
@@ -193,6 +196,9 @@ fn compute_ai_ram_and_label(
         crate::inference::AgentMode::Bridge => "(Bridge)",
         crate::inference::AgentMode::LMStudio => "(LM Studio)",
         crate::inference::AgentMode::Gemini => "(Google Gemini)",
+        crate::inference::AgentMode::OpenAI => "(OpenAI)",
+        crate::inference::AgentMode::Anthropic => "(Anthropic Claude)",
+        crate::inference::AgentMode::OpenRouter => "(OpenRouter)",
         crate::inference::AgentMode::Kalosm => "(Kalosm Native)",
     };
 

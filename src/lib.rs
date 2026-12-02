@@ -8,8 +8,10 @@ pub mod daemon;
 pub mod effects;
 pub mod error;
 pub mod error_classifier;
-pub mod game_master;
-pub use game_master::{game_master_director, moral_dilemmas, social_memory};
+#[cfg(feature = "game-master")]
+pub use tempest_game_master as game_master;
+#[cfg(feature = "game-master")]
+pub use tempest_game_master::{game_master_director, moral_dilemmas, social_memory};
 pub mod hardware;
 pub mod inference;
 pub mod mcp;
@@ -75,6 +77,10 @@ pub struct AppConfig {
     pub mlx_quant: Option<String>,
     pub kalosm_model: Option<String>,
     pub gemini_model: Option<String>,
+    pub openai_model: Option<String>,
+    pub anthropic_model: Option<String>,
+    pub openrouter_model: Option<String>,
+    pub bridge_url: Option<String>,
     pub paged_attn: Option<bool>,
     pub planner_model: Option<String>,
     pub executor_model: Option<String>,
@@ -147,12 +153,14 @@ impl Default for AppConfig {
             encrypt_history: Some(false),
             sub_agent_model: Some("llama3.2:1b".to_string()),
             embedding_model: Some("mxbai-embed-large".to_string()),
-            mlx_model: Some(
-                "/Volumes/Corsair_Lab/Home/mlx_models/Tempest-Centurion-v8-Fused".to_string(),
-            ),
-            mlx_quant: Some("None".to_string()),
+            mlx_model: Some("bartowski/Qwen2.5-Coder-7B-Instruct-GGUF".to_string()),
+            mlx_quant: Some("Q4_K_M".to_string()),
             kalosm_model: Some("kalosm_default".to_string()),
-            gemini_model: Some("gemini-3.1-pro-preview-customtools".to_string()),
+            gemini_model: Some("gemini-4-hydrogen".to_string()),
+            openai_model: Some("gpt-6.2-sol".to_string()),
+            anthropic_model: Some("claude-sonnet-5-5".to_string()),
+            openrouter_model: Some("anthropic/claude-sonnet-5-5".to_string()),
+            bridge_url: None,
             paged_attn: Some(true),
             planner_model: Some("deepseek-r1:8b".to_string()),
             executor_model: Some("qwen2.5-coder:7b".to_string()),

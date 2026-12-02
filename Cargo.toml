@@ -1,3 +1,9 @@
+[workspace]
+members = [".", "crates/tempest-game-master"]
+default-members = ["."]
+exclude = ["tempest-wasm"]
+resolver = "3"
+
 [package]
 name = "tempest_ai"
 version = "0.4.0"
@@ -13,6 +19,7 @@ path = "src/lib.rs"
 bench = false
 
 [dependencies]
+tempest-game-master = { path = "crates/tempest-game-master", optional = true }
 tempest-monitor = { version = "0.4.9", default-features = false }
 tokio = { version = "1.52.3", features = ["full", "tracing"] }
 console-subscriber = { version = "0.5.0", optional = true }
@@ -234,6 +241,7 @@ bench = false
 
 [features]
 console = ["dep:console-subscriber"]
+game-master = ["dep:tempest-game-master"]
 
 [[bench]]
 name = "tool_performance"

@@ -48,37 +48,56 @@ pub(crate) fn render_system_prompt_for_os() -> Result<String> {
     .map_err(|e| miette::miette!("Failed to render system prompt template: {}", e))
 }
 
+fn non_empty_opt(opt: Option<&String>) -> Option<String> {
+    opt.filter(|s| !s.trim().is_empty()).cloned()
+}
+
 pub(crate) fn resolve_selected_model(cli: &Cli, config: &AppConfig) -> String {
+    let cli_model = non_empty_opt(cli.model.as_ref());
     if cli.mlx {
-        cli.model
-            .clone()
-            .or(config.mlx_model.clone())
+        cli_model
+            .or_else(|| non_empty_opt(config.mlx_model.as_ref()))
             .unwrap_or_else(|| "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF".to_string())
     } else if cli.lmstudio {
-        cli.model
-            .clone()
-            .or(config.lmstudio_model.clone())
+        cli_model
+            .or_else(|| non_empty_opt(config.lmstudio_model.as_ref()))
             .unwrap_or_else(|| "LM Studio (External Inference)".to_string())
     } else if cli.kalosm {
-        cli.model
-            .clone()
-            .or(config.kalosm_model.clone())
+        cli_model
+            .or_else(|| non_empty_opt(config.kalosm_model.as_ref()))
             .unwrap_or_else(|| "kalosm_default".to_string())
     } else if cli.gemini {
-        cli.model
-            .clone()
-            .or(config.gemini_model.clone())
-            .unwrap_or_else(|| "gemini-3.1-pro-preview-customtools".to_string())
+        cli_model
+            .or_else(|| non_empty_opt(config.gemini_model.as_ref()))
+            .unwrap_or_else(|| "gemini-4-hydrogen".to_string())
+    } else if cli.openai {
+        cli_model
+            .or_else(|| non_empty_opt(config.openai_model.as_ref()))
+            .unwrap_or_else(|| "gpt-6.2-sol".to_string())
+    } else if cli.anthropic {
+        cli_model
+            .or_else(|| non_empty_opt(config.anthropic_model.as_ref()))
+            .unwrap_or_else(|| "claude-sonnet-5-5".to_string())
+    } else if cli.openrouter {
+        cli_model
+            .or_else(|| non_empty_opt(config.openrouter_model.as_ref()))
+            .unwrap_or_else(|| "anthropic/claude-sonnet-5-5".to_string())
     } else if cli.cloud {
-        cli.model
-            .clone()
-            .or_else(|| std::env::var("OLLAMA_MODEL").ok())
+        cli_model
+            .or_else(|| {
+                std::env::var("OLLAMA_MODEL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or_else(|| "gemma4:31b-cloud".to_string())
     } else {
-        cli.model
-            .clone()
-            .or_else(|| std::env::var("OLLAMA_MODEL").ok())
-            .or(config.model.clone())
+        cli_model
+            .or_else(|| {
+                std::env::var("OLLAMA_MODEL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| non_empty_opt(config.model.as_ref()))
             .unwrap_or_else(|| "qwen2.5-coder:7b".to_string())
     }
 }
@@ -207,31 +226,24 @@ pub(crate) fn seed_core_memories(memory_store: &Arc<Mutex<MemoryStore>>) {
 }
 
 pub(crate) fn resolve_agent_mode(cli: &Cli) -> AgentMode {
-    if cli.bridge {
+    if cli.openai {
+        AgentMode::OpenAI
+    } else if cli.anthropic {
+        AgentMode::Anthropic
+    } else if cli.openrouter {
+        AgentMode::OpenRouter
+    } else if cli.gemini {
+        AgentMode::Gemini
+    } else if cli.bridge {
         AgentMode::Bridge
     } else if cli.lmstudio {
         AgentMode::LMStudio
     } else if cli.kalosm {
         AgentMode::Kalosm
+    } else if cfg!(target_os = "macos") && cli.mlx {
+        AgentMode::MLX
     } else {
-        #[cfg(target_os = "macos")]
-        {
-            if cli.mlx {
-                AgentMode::MLX
-            } else if cli.gemini {
-                AgentMode::Gemini
-            } else {
-                AgentMode::Ollama
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            if cli.gemini {
-                AgentMode::Gemini
-            } else {
-                AgentMode::Ollama
-            }
-        }
+        AgentMode::Ollama
     }
 }
 
@@ -263,7 +275,13 @@ fn write_engine_banner(out: &mut impl Write, banner: &EngineBanner<'_>) -> std::
 }
 
 pub(crate) fn print_startup_banner(cli: &Cli, config: &AppConfig, model: &str, quant: &str) {
-    let backend_name = if cli.bridge {
+    let backend_name = if cli.openai {
+        "OpenAI (API)".to_string()
+    } else if cli.anthropic {
+        "Anthropic Claude (API)".to_string()
+    } else if cli.openrouter {
+        "OpenRouter (API)".to_string()
+    } else if cli.bridge {
         "AI Bridge (Unified)".to_string()
     } else if cli.lmstudio {
         format!(
@@ -280,15 +298,13 @@ pub(crate) fn print_startup_banner(cli: &Cli, config: &AppConfig, model: &str, q
         "Ollama (Cross-Platform)".to_string()
     };
 
-    let unified = if cli.mlx {
+    let unified = if cli.mlx || cli.gemini || cli.openai || cli.anthropic || cli.openrouter {
         Some(("🤖 Unified:", model))
     } else if cli.kalosm {
         Some((
             "🤖 Unified:",
             config.kalosm_model.as_deref().unwrap_or(model),
         ))
-    } else if cli.gemini {
-        Some(("🤖 Unified:", model))
     } else if !cli.lmstudio && config.vram_time_sharing.unwrap_or(false) {
         Some(("🤖 Unified (VRAM Sharing):", model))
     } else {
@@ -355,6 +371,7 @@ pub(crate) fn build_agent_config(cli: &Cli, config: &AppConfig) -> AgentConfig {
         paged_attn: cli.paged_attn || config.paged_attn.unwrap_or(false),
         planning_enabled: config.planning_enabled.unwrap_or(true),
         lmstudio_url: config.lmstudio_url.clone(),
+        bridge_url: cli.bridge_url.clone().or_else(|| config.bridge_url.clone()),
         pa_memory_mb: cli.pa_memory_mb.or(config.pa_memory_mb),
         vram_time_sharing: config.vram_time_sharing.unwrap_or(false),
         ollama_remote,
@@ -371,7 +388,7 @@ pub(crate) fn build_agent_config(cli: &Cli, config: &AppConfig) -> AgentConfig {
 pub(crate) fn spawn_background_services(agent: &Agent, cli: &Cli, nexus_port: u16) {
     if !cli.cli && !cli.web && !cli.mcp_server {
         let agent_init = agent.clone();
-        let backend_id = backend_id_from_cli(cli, false).to_string();
+        let backend_id = backend_id_from_cli(cli).to_string();
         let agent_nexus = agent_init.clone();
         tokio::spawn(async move {
             tempest_ai::nexus::run_nexus(agent_nexus, nexus_port, backend_id, None, None).await;
@@ -389,8 +406,16 @@ pub(crate) fn spawn_background_services(agent: &Agent, cli: &Cli, nexus_port: u1
     }
 }
 
-fn backend_id_from_cli(cli: &Cli, include_gemini: bool) -> &'static str {
-    if cli.bridge {
+fn backend_id_from_cli(cli: &Cli) -> &'static str {
+    if cli.openai {
+        "openai"
+    } else if cli.anthropic {
+        "anthropic"
+    } else if cli.openrouter {
+        "openrouter"
+    } else if cli.gemini {
+        "gemini"
+    } else if cli.bridge {
         "bridge"
     } else if cli.lmstudio {
         "lmstudio"
@@ -398,8 +423,6 @@ fn backend_id_from_cli(cli: &Cli, include_gemini: bool) -> &'static str {
         "kalosm"
     } else if cli.mlx {
         "mlx"
-    } else if include_gemini && cli.gemini {
-        "gemini"
     } else {
         "ollama"
     }
@@ -417,7 +440,7 @@ pub(crate) async fn run_web_mode(
         "{} Launching Tempest Nexus...",
         "🌐".green()
     );
-    let backend_id = backend_id_from_cli(cli, true).to_string();
+    let backend_id = backend_id_from_cli(cli).to_string();
     let agent_clone = agent.clone();
 
     tokio::select! {
@@ -476,7 +499,11 @@ pub(crate) async fn run_tui_mode_app(agent: Agent, config: &AppConfig) -> Result
         AgentMode::MLX => format!("🟢 MLX Engine Loaded: {}", current_model),
         AgentMode::Kalosm => format!("🟢 Kalosm Loaded: {}", current_model),
         AgentMode::LMStudio => format!("🟢 LM Studio Connected: {}", current_model),
-        AgentMode::Ollama | AgentMode::Bridge => format!("🟢 Connected: {}", current_model),
+        AgentMode::OpenAI
+        | AgentMode::Anthropic
+        | AgentMode::OpenRouter
+        | AgentMode::Ollama
+        | AgentMode::Bridge => format!("🟢 Connected: {}", current_model),
     };
     let _ = agent_tx
         .send(AgentEvent::SubagentStatus(Some(status_msg)))

@@ -207,21 +207,15 @@ async fn finalize_bridge_tool_calls(
 
     native_tool_calls.retain(|call| !call.function.name.is_empty());
 
-    let content_for_extraction = format!("{}\n{}", reasoning_content, full_content);
-    for call in &*native_tool_calls {
-        let json_val = serde_json::json!({
-            "tool": call.function.name,
-            "arguments": call.function.arguments
-        });
-        if let Ok(json_str) = serde_json::to_string(&json_val) {
-            if !full_content.ends_with('\n') && !full_content.is_empty() {
-                full_content.push('\n');
-            }
-            full_content.push_str(&json_str);
-        }
+    let had_native_calls = !native_tool_calls.is_empty();
+    if !had_native_calls {
+        let extraction_source = if full_content.trim().is_empty() {
+            reasoning_content
+        } else {
+            full_content.as_str()
+        };
+        extract_tool_calls_from_text(extraction_source, true, native_tool_calls).await;
     }
-
-    extract_tool_calls_from_text(&content_for_extraction, true, native_tool_calls).await;
 
     let mut seen = HashSet::new();
     native_tool_calls.retain(|call| {
@@ -229,7 +223,8 @@ async fn finalize_bridge_tool_calls(
         seen.insert(key)
     });
 
-    if !native_tool_calls.is_empty()
+    if !had_native_calls
+        && !native_tool_calls.is_empty()
         && let Some(pos) = full_content.find('{')
     {
         full_content.truncate(pos);
@@ -252,7 +247,11 @@ pub(super) async fn run_bridge_chat(
     .await;
 
     let mut stream = bridge
-        .stream_chat(history.to_vec(), request.tool_registry.clone())
+        .stream_chat_with_sampling(
+            history.to_vec(),
+            request.tool_registry.clone(),
+            Some(request.sampling),
+        )
         .await?;
 
     send_event_async(

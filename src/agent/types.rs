@@ -205,6 +205,7 @@ pub struct AgentConfig {
     pub paged_attn: bool,
     pub planning_enabled: bool,
     pub lmstudio_url: Option<String>,
+    pub bridge_url: Option<String>,
     pub pa_memory_mb: Option<usize>,
     pub vram_time_sharing: bool,
     pub ollama_remote: Option<crate::OllamaRemoteConfig>,
@@ -215,14 +216,19 @@ pub struct AgentConfig {
 }
 
 pub(super) fn has_reasoning_keyword(name: &str) -> bool {
-    const KEYWORDS: [&str; 7] = [
+    const KEYWORDS: [&str; 12] = [
         "r1",
         "deepseek",
         "deep-seek",
         "qwq",
+        "qwen3",
         "centurion",
         "battle",
         "reasoning",
+        "carbon",
+        "fable",
+        "opus",
+        "astra",
     ];
     KEYWORDS.iter().any(|k| name.contains(k))
 }

@@ -158,7 +158,7 @@ async fn emit_ollama_kv_metrics(
 
 async fn open_ollama_stream(
     ollama: &Ollama,
-    request_msg: ChatMessageRequest,
+    mut request_msg: ChatMessageRequest,
     event_tx: &EventTxLock,
 ) -> Result<
     std::pin::Pin<
@@ -173,11 +173,26 @@ async fn open_ollama_stream(
                 break;
             }
             Err(e) => {
+                let err_str = e.to_string();
+                if err_str.to_lowercase().contains("does not support tools")
+                    && !request_msg.tools.is_empty()
+                {
+                    send_event_async(
+                        event_tx,
+                        AgentEvent::SystemUpdate(
+                            "ℹ️ Model does not support native Ollama tools; falling back to text mode."
+                                .to_string(),
+                        ),
+                    )
+                    .await;
+                    request_msg.tools.clear();
+                    continue;
+                }
                 send_event_async(
                     event_tx,
                     AgentEvent::SystemUpdate(format!(
                         "⚠️ Ollama Error: {}. Retrying (attempt {}/3)...",
-                        e, attempt
+                        err_str, attempt
                     )),
                 )
                 .await;
@@ -209,9 +224,7 @@ pub(super) async fn run_ollama_chat(
 
     let mut request_msg =
         ChatMessageRequest::new(request.model.clone(), history.to_vec()).options(options);
-    if let Some(registry) = &request.tool_registry
-        && !is_reasoning
-    {
+    if let Some(registry) = &request.tool_registry {
         request_msg = request_msg.tools(registry.clone());
     }
 

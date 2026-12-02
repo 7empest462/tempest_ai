@@ -157,7 +157,14 @@ interface TempestState {
   verifierModel: string;
   setConnected: (val: boolean) => void;
   setEngineStatus: (status: string) => void;
-  setBackendInfo: (backend: string, planner: string, executor: string, verifier: string) => void;
+  enabledFeatures: string[];
+  setBackendInfo: (
+    backend: string,
+    planner: string,
+    executor: string,
+    verifier: string,
+    features?: string[]
+  ) => void;
 
   // Metrics
   cpu: number;
@@ -365,15 +372,21 @@ export const useStore = create<TempestState>()(
       plannerModel: '--',
       executorModel: '--',
       verifierModel: '--',
+      enabledFeatures: [],
       setConnected: (val) => set({ isConnected: val }),
       setEngineStatus: (status) => set({ engineStatus: status }),
-      setBackendInfo: (backend, planner, executor, verifier) =>
-        set({
+      setBackendInfo: (backend, planner, executor, verifier, features = []) =>
+        set((state) => ({
           engineStatus: backend,
           plannerModel: planner,
           executorModel: executor,
           verifierModel: verifier,
-        }),
+          enabledFeatures: features,
+          activeTab:
+            state.activeTab === 'gamemaster' && !features.includes('game-master')
+              ? 'files'
+              : state.activeTab,
+        })),
 
       cpu: 0,
       gpu: 0,
@@ -587,14 +600,7 @@ export const useStore = create<TempestState>()(
 
       gameTelemetry: null,
       gameConnected: false,
-      commMessages: [
-        {
-          id: 'system-init',
-          sender: 'System',
-          text: '📡 [TACTICAL COMM LINK] Quantum Neural Mesh connected to Tempest Rising.',
-          timestamp: 'ONLINE',
-        },
-      ],
+      commMessages: [],
       setGameTelemetry: (telemetry) => set({ gameTelemetry: telemetry }),
       setGameConnected: (val) => set({ gameConnected: val }),
       addCommMessage: (msg) =>

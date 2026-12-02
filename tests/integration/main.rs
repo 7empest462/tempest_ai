@@ -7,4 +7,3 @@ mod test_file_tools;
 mod test_multi_edit;
 mod test_tempest_monitor;
 mod test_verification_hooks;
-

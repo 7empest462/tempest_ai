@@ -1,0 +1,1 @@
+import{Fr as e,Pr as t}from"./vendor-monaco-J7f7wzaP.js";export{t as conf,e as language};

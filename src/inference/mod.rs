@@ -21,7 +21,7 @@ impl Backend {
             Backend::Ollama(_, _) => AgentMode::Ollama,
             #[cfg(target_os = "macos")]
             Backend::MLX { .. } => AgentMode::MLX,
-            Backend::Bridge(_) => AgentMode::Bridge,
+            Backend::Bridge(bridge) => bridge.mode,
             Backend::Kalosm { .. } => AgentMode::Kalosm,
         }
     }
@@ -51,9 +51,8 @@ impl Backend {
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<InferenceOutput> {
         let mut kv_cache_hit_pct = None;
-        let use_native_tools = matches!(self, Backend::Ollama(_, _))
-            && !helpers::is_reasoning_model_name(&request.model)
-            && request.tool_registry.is_some();
+        let use_native_tools =
+            matches!(self, Backend::Ollama(_, _)) && request.tool_registry.is_some();
 
         let history = if matches!(self, Backend::Bridge(_)) {
             request.history.clone()
@@ -115,8 +114,13 @@ impl Backend {
         }
 
         if native_tool_calls.is_empty() {
-            let combined_content = format!("{}\n{}", reasoning_content, full_content);
-            helpers::extract_tool_calls_from_text(&combined_content, false, &mut native_tool_calls)
+            // Never execute tool JSON that only appears inside the model's reasoning block.
+            let extraction_source = if full_content.trim().is_empty() {
+                reasoning_content.as_str()
+            } else {
+                full_content.as_str()
+            };
+            helpers::extract_tool_calls_from_text(extraction_source, false, &mut native_tool_calls)
                 .await;
 
             if !native_tool_calls.is_empty()

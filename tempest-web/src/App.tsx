@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 // @ts-ignore
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from 'react-resizable-panels';
 import type { PanelImperativeHandle } from 'react-resizable-panels';
@@ -11,7 +11,6 @@ import { CodeEditor } from './components/CodeEditor';
 import { CommandPalette } from './components/CommandPalette';
 import { CodeSearch } from './components/CodeSearch';
 import { SettingsPanel } from './components/SettingsPanel';
-import { GameMasterPanel } from './components/GameMasterPanel';
 import { SafeModeModal } from './components/SafeModeModal';
 import { AskUserModal } from './components/AskUserModal';
 import { AgentTimeline } from './components/AgentTimeline';
@@ -22,6 +21,10 @@ import { useNexusSocket } from './hooks/useNexusSocket';
 import * as wasm from './pkg/tempest_wasm.js';
 import { Folder, Brain, Search, Settings, Terminal, Sliders, Flame, Cpu, ChevronDown, Gamepad2 } from 'lucide-react';
 import { playTabSwitchSound, playPanelResizeSound } from './utils/audio';
+
+const GameMasterPanel = lazy(() =>
+  import('./components/GameMasterPanel').then((mod) => ({ default: mod.GameMasterPanel }))
+);
 
 export default function App() {
   const sidebarRef = useRef<PanelImperativeHandle>(null);
@@ -49,7 +52,11 @@ export default function App() {
     setFileEditable,
     setModelBuilderOpen,
     setBlastRadiusOpen,
+    enabledFeatures,
   } = useStore();
+
+  const isGameMasterEnabled =
+    enabledFeatures.includes('game-master') || import.meta.env.VITE_ENABLE_GAMEMASTER === 'true';
 
   useNexusSocket();
 
@@ -228,7 +235,9 @@ export default function App() {
                 { id: 'agent', label: 'Core', icon: Brain },
                 { id: 'search', label: 'Diagnostics', icon: Search },
                 { id: 'settings', label: 'Tuning', icon: Settings },
-                { id: 'gamemaster', label: 'GM World', icon: Gamepad2 },
+                ...(isGameMasterEnabled
+                  ? [{ id: 'gamemaster', label: 'GM World', icon: Gamepad2 }]
+                  : []),
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
@@ -258,7 +267,15 @@ export default function App() {
               {activeTab === 'agent' && <MissionControl />}
               {activeTab === 'search' && <CodeSearch />}
               {activeTab === 'settings' && <SettingsPanel />}
-              {activeTab === 'gamemaster' && <GameMasterPanel />}
+              {isGameMasterEnabled && activeTab === 'gamemaster' && (
+                <Suspense
+                  fallback={
+                    <div className="text-xs text-muted-foreground p-4">Loading Game Master...</div>
+                  }
+                >
+                  <GameMasterPanel />
+                </Suspense>
+              )}
             </div>
           </Panel>
 

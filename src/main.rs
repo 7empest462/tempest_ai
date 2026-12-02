@@ -76,6 +76,22 @@ pub(crate) struct Cli {
     #[arg(long)]
     pub(crate) gemini: bool,
 
+    /// Use OpenAI API as the Backend (requires OPENAI_API_KEY env var)
+    #[arg(long)]
+    pub(crate) openai: bool,
+
+    /// Use Anthropic Claude API as the Backend (requires ANTHROPIC_API_KEY env var)
+    #[arg(long)]
+    pub(crate) anthropic: bool,
+
+    /// Use OpenRouter API as the Backend (requires OPENROUTER_API_KEY env var)
+    #[arg(long)]
+    pub(crate) openrouter: bool,
+
+    /// Custom OpenAI-compatible base URL for --bridge or --openai (e.g. http://localhost:8000/v1)
+    #[arg(long)]
+    pub(crate) bridge_url: Option<String>,
+
     /// MLX Quantization variant (e.g. Q4_K_M, Q8_0)
     #[arg(long)]
     pub(crate) quant: Option<String>,
@@ -175,19 +191,29 @@ fn load_config(cli_config_path: Option<&str>, tui_mode: bool) -> AppConfig {
     }
 
     for path in &paths_to_try {
-        if let Some(config) = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|content| toml::from_str::<AppConfig>(&content).ok())
-        {
-            if !tui_mode {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        match toml::from_str::<AppConfig>(&content) {
+            Ok(config) => {
+                if !tui_mode {
+                    let _ = writeln!(
+                        std::io::stdout(),
+                        "{} Loaded config from: {}",
+                        "⚙️".blue(),
+                        path.display()
+                    );
+                }
+                return config;
+            }
+            Err(err) => {
                 let _ = writeln!(
-                    std::io::stdout(),
-                    "{} Loaded config from: {}",
-                    "⚙️".blue(),
-                    path.display()
+                    std::io::stderr(),
+                    "⚠️ Failed to parse config at {}: {}",
+                    path.display(),
+                    err
                 );
             }
-            return config;
         }
     }
 

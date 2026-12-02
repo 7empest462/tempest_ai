@@ -20,14 +20,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 const MLX_OPERATIONAL_RULES: &str = "\n\n⚠️ AGENT OPERATIONAL RULES:
-1. YOU ARE THE ACTOR: You possess the tools (`write_file`, `run_command`).
-2. REASONING BOUNDARY: You MUST wrap your internal planning, logic, and thoughts inside `<think>` and `</think>` tags.
-3. ACTIONS ARE EXTERNAL: All JSON tool calls and conversational responses MUST be placed OUTSIDE and AFTER the `</think>` tag.
-4. TOOL CALL FORMAT: Deliver tool calls as ```json blocks containing valid JSON with a `tool` key and `arguments` key. Multiple tool calls may be placed in a single block as a comma-separated list.
-5. CODE DISCIPLINE: You are FORBIDDEN from dumping raw source code in markdown blocks (```python, ```rust, ```sh, etc.). If you have code to write, deliver it via the `write_file` tool call — never as a bare code block.
-6. EDITOR AWARENESS: You have direct visibility into the user's active editor. ALWAYS prioritize the file path and content provided in the `[EDITOR]` block. Never guess a path if one is provided in context.
-7. DELIVERY GUARANTEE: If you have code to provide, YOU MUST output a `write_file` tool call. If you don't, the user gets nothing.
-8. NEVER ask the user to write code. You are the engineer; they are the supervisor.";
+1. YOU ARE THE ACTOR: You possess native tools (`write_file`, `run_command`, etc.).
+2. REASONING BOUNDARY: Wrap your internal planning, logic, and thoughts inside `<think>` and `</think>` tags when reasoning in text.
+3. ACTIONS ARE EXTERNAL: Never place real tool calls inside `<think>` blocks.
+4. TOOL CALL FORMAT: Prefer native structured tool calls provided by the engine. Only emit ```json blocks with `tool` and `arguments` keys if native tool calling is unavailable.
+5. CODE DISCIPLINE: When modifying project files, deliver changes via file/edit tools rather than dumping unapplied file replacements.
+6. EDITOR AWARENESS: Prioritize the file path and content provided in the `[EDITOR]` block when present.
+7. NEVER ask the user to manually copy-paste code changes that your tools can apply directly.";
 
 struct AgentInitParams {
     mode: AgentMode,
@@ -267,10 +266,11 @@ async fn check_gemini_fallbacks(
     primary_model: &str,
 ) -> Result<()> {
     let fallbacks = [
-        "gemini-3.5-flash",
-        "gemini-3.1-pro-preview",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-3.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-1.5-pro-latest",
     ];
 
     let mut models_to_try = vec![primary_model.to_string()];
@@ -425,9 +425,11 @@ impl Agent {
         let (planner_model, executor_model, verifier_model) =
             resolve_model_and_tiers(mode, &mut model, &mut quant, &config);
 
-        let b_url = (mode == AgentMode::LMStudio)
-            .then(|| config.lmstudio_url.clone())
-            .flatten();
+        let b_url = match mode {
+            AgentMode::LMStudio => config.lmstudio_url.clone(),
+            AgentMode::Bridge | AgentMode::OpenAI => config.bridge_url.clone(),
+            _ => None,
+        };
         let backend_config = crate::inference::BackendConfig {
             mode,
             model,
@@ -541,11 +543,14 @@ impl Agent {
     /// Returns the configured context window size.
     /// Driven entirely by config (ctx_execution in config.toml, default 32768).
     pub(super) async fn calculate_optimal_ctx(&self) -> u64 {
-        let backend = self.backend.read().await;
-        if backend.mode() == AgentMode::Gemini {
-            return 2_000_000;
+        let mode = self.backend.read().await.mode();
+        match mode {
+            AgentMode::Gemini => 2_000_000,
+            AgentMode::OpenAI => 1_050_000,
+            AgentMode::Anthropic => 1_000_000,
+            AgentMode::OpenRouter => 200_000,
+            _ => self.ctx_execution,
         }
-        self.ctx_execution
     }
 
     pub async fn check_connection(&self) -> Result<()> {
@@ -567,7 +572,7 @@ impl Agent {
         };
 
         let primary_model = bridge_opt.models.first().cloned().unwrap_or_default();
-        if !primary_model.starts_with("gemini") {
+        if bridge_opt.mode != AgentMode::Gemini {
             try_send_event(
                 &self.event_tx,
                 crate::tui::AgentEvent::SubagentStatus(Some(format!(

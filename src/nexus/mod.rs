@@ -4,6 +4,7 @@ pub mod socket;
 pub mod types;
 mod ws_chat;
 mod ws_fs;
+#[cfg(feature = "game-master")]
 mod ws_gamemaster;
 
 pub use history::*;

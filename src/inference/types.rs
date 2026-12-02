@@ -7,7 +7,7 @@ use ollama_rs::{Ollama, generation::chat::ChatMessage};
 
 use crate::tui::AgentEvent;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentMode {
     Ollama,
     MLX,
@@ -15,6 +15,9 @@ pub enum AgentMode {
     LMStudio,
     Kalosm,
     Gemini,
+    OpenAI,
+    Anthropic,
+    OpenRouter,
 }
 
 pub struct BackendConfig {

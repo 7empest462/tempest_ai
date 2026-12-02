@@ -47,6 +47,7 @@ pub(super) fn build_legacy_tools(
         Arc::new(crate::tools::agent_ops::NoOpTool),
         Arc::new(crate::tools::create_model::CreateModelTool),
         Arc::new(crate::tools::blast_radius::BlastRadiusTool),
+        #[cfg(feature = "game-master")]
         Arc::new(crate::tools::game_master::GameMasterTool),
         Arc::new(crate::tools::telemetry::SystemTelemetryTool),
         Arc::new(crate::tools::network_manager::ListSocketsTool),

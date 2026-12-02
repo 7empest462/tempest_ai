@@ -179,15 +179,19 @@ async fn resolve_and_inject_tools(
         )),
     );
 
-    if let Ok(schema_json) = serde_json::to_string(&dynamic_tool_registry)
-        && let Some(sys_msg) = final_history
-            .iter_mut()
-            .find(|m| m.role == MessageRole::System)
+    let supports_native_tools = agent.backend.read().await.supports_tools();
+    if let Some(sys_msg) = final_history
+        .iter_mut()
+        .find(|m| m.role == MessageRole::System)
     {
-        sys_msg.content = sys_msg.content.replace(
-            "[TOOL_SCHEMA_PLACEHOLDER]",
-            &format!("\n\n[TOOL SCHEMA]\n{}", schema_json),
-        );
+        if supports_native_tools {
+            sys_msg.content = sys_msg.content.replace("[TOOL_SCHEMA_PLACEHOLDER]", "");
+        } else if let Ok(schema_json) = serde_json::to_string(&dynamic_tool_registry) {
+            sys_msg.content = sys_msg.content.replace(
+                "[TOOL_SCHEMA_PLACEHOLDER]",
+                &format!("\n\n[TOOL SCHEMA]\n{}", schema_json),
+            );
+        }
     }
     dynamic_tool_registry
 }
@@ -415,6 +419,9 @@ impl Agent {
             AgentMode::LMStudio => "LM Studio",
             AgentMode::Kalosm => "Kalosm Native",
             AgentMode::Gemini => "Google Gemini",
+            AgentMode::OpenAI => "OpenAI",
+            AgentMode::Anthropic => "Anthropic Claude",
+            AgentMode::OpenRouter => "OpenRouter",
         };
         try_send_event(
             &self.event_tx,
