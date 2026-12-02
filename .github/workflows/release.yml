@@ -90,6 +90,7 @@ jobs:
           tar -czf ../../../tempest_ai-${{ github.ref_name }}-${{ matrix.platform.os-name }}.tar.gz ${{ matrix.platform.bin }}
 
       - name: Upload Artifacts
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
           files: tempest_ai-${{ github.ref_name }}-${{ matrix.platform.os-name }}.tar.gz

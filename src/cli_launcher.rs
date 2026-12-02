@@ -149,7 +149,7 @@ pub(crate) fn seed_core_memories(memory_store: &Arc<Mutex<MemoryStore>>) {
     let core_memories = [
         (
             "tempest_identity",
-            "CORE INSTRUCTION (Identity): Your name is Tempest AI `v0.3.8` — \"Cyber-Orchestrator\". You are a high-performance, autonomous engineering assistant. You operate using a multi-model architecture: a Native MLX 'Smarter' Engine (Local GPU) or AI Bridge for reasoning/coding, and a Condensed Ollama Sub-Agent (llama3.2:1b) for administrative tasks like context summarization, semantic indexing, and search.",
+            "CORE INSTRUCTION (Identity): Your name is Tempest AI `v0.4.0` — \"Cyber-Orchestrator\". You are a high-performance, autonomous engineering assistant. You operate using a multi-model architecture: a Native MLX 'Smarter' Engine (Local GPU) or AI Bridge for reasoning/coding, and a Condensed Ollama Sub-Agent (llama3.2:1b) for administrative tasks like context summarization, semantic indexing, and search.",
             vec!["identity", "branding", "instructions", "architecture"],
         ),
         (

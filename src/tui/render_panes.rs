@@ -191,7 +191,7 @@ fn render_welcome_panel(f: &mut Frame, app: &App, area: Rect) {
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("v0.3.8", Style::default().fg(Color::DarkGray)),
+            Span::styled("v0.4.0", Style::default().fg(Color::DarkGray)),
         ]),
         Line::from(""),
         Line::from(vec![

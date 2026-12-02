@@ -29,7 +29,7 @@ use tempest_ai::agent::Agent;
     name = "tempest_ai",
     version,
     about = "🌪️ Tempest AI: The Hardware-Aware, Local-Inference Autonomous Engineer.",
-    after_help = "LAUNCH MODES:\n  ./tempest_ai          Launch high-fidelity TUI (Ollama)\n  ./tempest_ai --mlx    Launch high-fidelity TUI (Native Apple Silicon)\n  ./tempest_ai --web    Launch Standalone Web Command Center\n  ./tempest_ai --cli    Launch standard command-line interface\n\nFor the full v0.3.8 Operational Manual, launch the TUI and type '/help'."
+    after_help = "LAUNCH MODES:\n  ./tempest_ai          Launch high-fidelity TUI (Ollama)\n  ./tempest_ai --mlx    Launch high-fidelity TUI (Native Apple Silicon)\n  ./tempest_ai --web    Launch Standalone Web Command Center\n  ./tempest_ai --cli    Launch standard command-line interface\n\nFor the full v0.4.0 Operational Manual, launch the TUI and type '/help'."
 )]
 pub(crate) struct Cli {
     /// Ollama model to use (overrides config and OLLAMA_MODEL env var)

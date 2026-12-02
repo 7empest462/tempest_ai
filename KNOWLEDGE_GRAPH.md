@@ -1,4 +1,4 @@
-# 🌪️ Tempest AI: Knowledge Graph & Architecture Reference (v0.3.9 "Cyber-Orchestrator")
+# 🌪️ Tempest AI: Knowledge Graph & Architecture Reference (v0.4.0 "Cyber-Orchestrator")
 
 This document provides the authoritative architectural map, data flows, and subsystem specifications for the Tempest AI engine. It is optimized for pre-baked RAG knowledge ingestion into local LLMs.
 

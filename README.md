@@ -1,4 +1,4 @@
-# 🌪️ Tempest AI `v0.3.9` — "Command Center"
+# 🌪️ Tempest AI `v0.4.0` — "Command Center"
 
 [![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Release-blue?style=for-the-badge&logo=github)](https://github.com/7empest462/tempest_ai/releases/latest)
 
@@ -12,7 +12,7 @@
 
 **The Hardware-Aware, Local-Inference Autonomous Engineer.**
 
-Tempest AI is a high-performance, Rust-based autonomous agent designed to be your local "Principal Engineer." The **v0.3.9** release builds on the Command Center architecture with:
+Tempest AI is a high-performance, Rust-based autonomous agent designed to be your local "Principal Engineer." The **v0.4.0** release builds on the Command Center architecture with:
 - **🎮 Game Master & Social Memory**: Real-time game-engine pairing (`src/game_master/`) with NPC social memory, moral dilemmas, player telemetry, and an interactive Web Command Center panel (`GameMasterPanel`).
 - **💥 AST Blast Radius & Custom Model Builder**: Tree-sitter workspace impact analysis (`/blast-radius`, `BlastRadiusModal`) and custom Ollama Modelfile creation with LoRA adapters and RAG ingestion (`/create-model`, `ModelBuilderModal`).
 - **🛡️ Overwatch & Modular Core**: Dedicated `src/overwatch/` schema and runtime guards, modularized `agent`, `inference`, `nexus`, `tui`, and `ai_bridge` subsystems, plus consolidated integration tests (`tests/integration/`) and `pprof` flamegraph benchmarking (`benches/tool_performance.rs`).
