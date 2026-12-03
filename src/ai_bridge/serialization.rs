@@ -266,10 +266,13 @@ fn append_serialized_message(
                             "arguments": call.function.arguments.to_string()
                         }
                     });
-                    if is_gemini {
-                        tc_json["extra_content"] = serde_json::json!({
-                            "google": { "thought_signature": FALLBACK_THOUGHT_SIGNATURE }
-                        });
+                    if is_gemini && let Some(obj) = tc_json.as_object_mut() {
+                        obj.insert(
+                            "extra_content".to_string(),
+                            serde_json::json!({
+                                "google": { "thought_signature": FALLBACK_THOUGHT_SIGNATURE }
+                            }),
+                        );
                     }
                     unmatched_calls.push(tc_json.clone());
                     tool_calls_json.push(tc_json);
@@ -305,6 +308,39 @@ fn append_serialized_message(
     }
 }
 
+fn normalize_outbound_messages(raw_hist: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut outbound = Vec::with_capacity(raw_hist.len() + 1);
+    let mut seen_non_system = false;
+
+    for msg in raw_hist {
+        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        if role == "system" && seen_non_system {
+            let mut promoted = msg.clone();
+            if let Some(obj) = promoted.as_object_mut() {
+                obj.insert("role".to_string(), serde_json::json!("user"));
+            }
+            outbound.push(promoted);
+        } else {
+            if role != "system" {
+                seen_non_system = true;
+            }
+            outbound.push(msg.clone());
+        }
+    }
+
+    if let Some(last) = outbound.last()
+        && last.get("role").and_then(|r| r.as_str()) == Some("assistant")
+        && last.get("tool_calls").is_none()
+    {
+        outbound.push(serde_json::json!({
+            "role": "user",
+            "content": "Continue."
+        }));
+    }
+
+    outbound
+}
+
 pub(super) fn serialize_chat_messages(
     messages: &[ollama_rs::generation::chat::ChatMessage],
     raw_history: &Arc<Mutex<Vec<serde_json::Value>>>,
@@ -325,7 +361,7 @@ pub(super) fn serialize_chat_messages(
         );
     }
 
-    raw_hist.clone()
+    normalize_outbound_messages(&raw_hist)
 }
 
 pub(super) fn parse_tool_name_from_system_msg(content: &str) -> Option<String> {

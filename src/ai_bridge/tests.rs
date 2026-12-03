@@ -215,3 +215,25 @@ fn test_gemini_thought_signature_fallback_and_non_gemini_isolation() {
     let openai_serialized = serialize_chat_messages(&messages, &openai_hist, false);
     assert!(openai_serialized[1]["tool_calls"][0].get("extra_content").is_none());
 }
+
+#[test]
+fn test_mid_conversation_system_nudge_promoted_to_user_turn() {
+    let raw_history = Arc::new(Mutex::new(Vec::new()));
+    let messages = vec![
+        ChatMessage::new(MessageRole::System, "System prompt".to_string()),
+        ChatMessage::new(MessageRole::User, "Run rust-doctor".to_string()),
+        ChatMessage::new(MessageRole::Assistant, "Score: 95/100".to_string()),
+        ChatMessage::new(
+            MessageRole::System,
+            "⚠️ [SILENT FAILURE]: Finish the task.".to_string(),
+        ),
+    ];
+
+    let serialized = serialize_chat_messages(&messages, &raw_history, true);
+    assert_eq!(serialized[0]["role"], "system");
+    assert_eq!(serialized[1]["role"], "user");
+    assert_eq!(serialized[2]["role"], "assistant");
+    // Mid-conversation system nudge must be promoted to user so Gemini/Anthropic
+    // do not reject the request as ending with a model turn.
+    assert_eq!(serialized[3]["role"], "user");
+}

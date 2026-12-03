@@ -12839,7 +12839,6 @@ dependencies = [
  "regex",
  "reqwest 0.12.28",
  "rusqlite",
- "rustc-hash 2.1.3",
  "rustpython-parser 0.3.1",
  "rustyline 18.0.1",
  "schemars 1.2.3",

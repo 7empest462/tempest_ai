@@ -74,7 +74,6 @@ schemars = "1.2.1"
 miette = { version = "7.6", features = ["fancy"] }
 parking_lot = "0.12.5"
 dashmap = "6.2.1"
-rustc-hash = "2.1"
 tool-parser = "1.3.1"
 llm-extract = "0.1.0"
 metrics = "0.24"
