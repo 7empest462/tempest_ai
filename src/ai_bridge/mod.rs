@@ -10,7 +10,7 @@ mod streaming;
 #[cfg(test)]
 mod tests;
 
-pub(super) const FALLBACK_THOUGHT_SIGNATURE: &str = "EpIHCo8HAQw51sdknWnAK89Pxs4oLikSCAktcG09aUUkvYIDgh0WL+39AO9+YNckevcRnabXMKrue6P2NWkUojkEvpoJ97MpCwICfzZJQ79YaTQWN+syB/ycovPPp/xARYA0d7hmOtLVggf1HadAjJ9fy3RpEEmt2QxZotpGUtn46i+UAfuq2Oc/AUHmq9zDH0paELcSSbuPzTLkuUNXy6r03SRLs+QGh3MlzxCyvfDmvzIqNRszhjNFNumncV7ZgL/gmfxzHQ2AoaOamtWiqIEI1b3ULeVlG3OcGrCx2LFhqS0ve6Txh3jU1XgM9RkQlr4E+jSw8yZpoox0s8YJ1Iw8JZ2uLEANJxRbOyI7AF7MG+oyfQgGw3JiP7riplpgMCmR6xCU5YKfozXHr+STzQueCPZk1DyV6A2wZztYndOPOgjdwHhfbpM4cYppv6WNwnS3uG3359m1334cRph173p7+TeNb/r5R1xyEeT9bQVVJnXvSV2WvMF25DwWUYJsvSr87KZ2fzzA36mcnL5RcSCvoGciesdY83Yt0mZcjUtHrJhvWnaa2qy5TO+ty06HDbdPwJxPO3Oe/vjMbQ+kwYzLByBqqRZ/1bnjctP+mepsn/XR/vOedOdd8lNRff9Qyf+5Toxtwo8mx1fqxEK1qiv35g6F+Trr/2tk2VZw+3H5cazIIGediL+oJVENmzyuaKxgaB3g0+ZtctDnsLZMi/70oCH034YuMV74mrSyFQRJnu0DUw4ahEYxfwGTIRbMqmGP/AboM8Ih0SHSJ6aRV+AznQuPEfux5AVICCkjaSjm4iWVmyPsWESCYeO5lhRsYgE8rP27Mn6+AtjA1uqk6SC9C0uXpjppQiiw7lsuYzZBhgCbkS61EtN6KITRP6pSDUAUXtJseWhCQT/Kc7PvQSgvVQqhUtL/y+xyCs2ljFwSPfYz8LveB2TMnSDNQfpZtRtvXMyoKLg5pDxBbTDN7Csf8pFFVyP8iAB678QaKJgGgYEFFcql6n9IIfSfjB+DApNGIdi+VurJb93rVixjKrOOBattJfV1WkbryEDf6osQLjOUAje7sqiO1kS8LGXw5aVu52FmbqMnYVmtpQDi8P4VOlkfal6NOiSZtLMaer+aLdigQQ91TZh/OxzJCAwulklzRZpqBVCZJTeuLi/3A/5hn4h7P/RJSaihaB2ebbzKwfGwNnVOPIM29IzwzF5tdg/XT7zRbsEgQyYPQwQALM=";
+pub(super) const FALLBACK_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
 pub enum ModelProvider {
     Ollama {
@@ -148,8 +148,9 @@ impl TempestAiBridge {
         messages: Vec<ollama_rs::generation::chat::ChatMessage>,
         tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
     ) -> Result<String> {
+        let is_gemini = self.mode == crate::inference::AgentMode::Gemini;
         let serialized_messages =
-            serialization::serialize_chat_messages(&messages, &self.raw_history);
+            serialization::serialize_chat_messages(&messages, &self.raw_history, is_gemini);
         let body = build_bridge_chat_body(serialized_messages, tools, false, None);
 
         let mut errors = Vec::new();

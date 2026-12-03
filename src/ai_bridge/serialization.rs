@@ -121,10 +121,19 @@ fn align_raw_history(
     best_msg_idx
 }
 
+fn has_valid_thought_signature(tc: &serde_json::Value) -> bool {
+    tc.get("extra_content")
+        .and_then(|ec| ec.get("google"))
+        .and_then(|g| g.get("thought_signature"))
+        .and_then(|ts| ts.as_str())
+        .is_some_and(|s| !s.is_empty())
+}
+
 fn sync_matched_history(
     raw_hist: &mut [serde_json::Value],
     messages: &[ollama_rs::generation::chat::ChatMessage],
     best_msg_idx: usize,
+    is_gemini: bool,
 ) {
     let mut p_raw = 0;
     let mut p_msg = 0;
@@ -149,18 +158,14 @@ fn sync_matched_history(
             if let Some(obj) = raw_item.as_object_mut() {
                 obj.insert("content".to_string(), serde_json::json!(msg_item.content));
             }
-        } else if role == Some("assistant")
+        } else if is_gemini
+            && role == Some("assistant")
             && let Some(tool_calls) = raw_item
                 .get_mut("tool_calls")
                 .and_then(|tc| tc.as_array_mut())
         {
             for tc in tool_calls {
-                let has_sig = tc
-                    .get("extra_content")
-                    .and_then(|ec| ec.get("google"))
-                    .and_then(|g| g.get("thought_signature"))
-                    .is_some();
-                if !has_sig {
+                if !has_valid_thought_signature(tc) {
                     tc["extra_content"] = serde_json::json!({
                         "google": { "thought_signature": FALLBACK_THOUGHT_SIGNATURE }
                     });
@@ -204,6 +209,7 @@ fn append_serialized_message(
     msg: &ollama_rs::generation::chat::ChatMessage,
     call_counter: &mut usize,
     unmatched_calls: &mut Vec<serde_json::Value>,
+    is_gemini: bool,
 ) {
     match msg.role {
         ollama_rs::generation::chat::MessageRole::System => {
@@ -252,17 +258,19 @@ fn append_serialized_message(
                         name = real_name.to_string();
                     }
 
-                    let tc_json = serde_json::json!({
+                    let mut tc_json = serde_json::json!({
                         "id": call_id,
                         "type": "function",
                         "function": {
                             "name": name,
                             "arguments": call.function.arguments.to_string()
-                        },
-                        "extra_content": {
-                            "google": { "thought_signature": FALLBACK_THOUGHT_SIGNATURE }
                         }
                     });
+                    if is_gemini {
+                        tc_json["extra_content"] = serde_json::json!({
+                            "google": { "thought_signature": FALLBACK_THOUGHT_SIGNATURE }
+                        });
+                    }
                     unmatched_calls.push(tc_json.clone());
                     tool_calls_json.push(tc_json);
                 }
@@ -300,14 +308,21 @@ fn append_serialized_message(
 pub(super) fn serialize_chat_messages(
     messages: &[ollama_rs::generation::chat::ChatMessage],
     raw_history: &Arc<Mutex<Vec<serde_json::Value>>>,
+    is_gemini: bool,
 ) -> Vec<serde_json::Value> {
     let mut raw_hist = raw_history.lock();
     let best_msg_idx = align_raw_history(&mut raw_hist, messages);
-    sync_matched_history(&mut raw_hist, messages, best_msg_idx);
+    sync_matched_history(&mut raw_hist, messages, best_msg_idx, is_gemini);
     let (mut call_counter, mut unmatched_calls) = collect_unmatched_calls(&raw_hist);
 
     for msg in messages.iter().skip(best_msg_idx) {
-        append_serialized_message(&mut raw_hist, msg, &mut call_counter, &mut unmatched_calls);
+        append_serialized_message(
+            &mut raw_hist,
+            msg,
+            &mut call_counter,
+            &mut unmatched_calls,
+            is_gemini,
+        );
     }
 
     raw_hist.clone()

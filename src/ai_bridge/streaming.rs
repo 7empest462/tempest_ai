@@ -10,6 +10,7 @@ struct StreamAccumulator {
     reasoning: String,
     tool_calls: Vec<serde_json::Value>,
     seen_ids: Vec<String>,
+    delta_thought_signature: Option<String>,
 }
 
 impl StreamAccumulator {
@@ -20,6 +21,7 @@ impl StreamAccumulator {
             reasoning: String::new(),
             tool_calls: Vec::new(),
             seen_ids: Vec::new(),
+            delta_thought_signature: None,
         }
     }
 
@@ -49,6 +51,9 @@ impl StreamAccumulator {
             }
             if let Some(reasoning) = delta.get("reasoning_content").and_then(|c| c.as_str()) {
                 self.reasoning.push_str(reasoning);
+            }
+            if let Some(sig) = extract_thought_signature(&delta) {
+                self.delta_thought_signature = Some(sig.to_string());
             }
             if let Some(tool_calls) = delta.get("tool_calls").and_then(|t| t.as_array()) {
                 for tc in tool_calls {
@@ -143,7 +148,7 @@ impl StreamAccumulator {
         repaired
     }
 
-    fn into_final_assistant_msg(self) -> serde_json::Value {
+    fn into_final_assistant_msg(self, is_gemini: bool) -> serde_json::Value {
         let mut final_msg = serde_json::json!({ "role": "assistant" });
         if let Some(obj) = final_msg.as_object_mut() {
             if !self.content.is_empty() {
@@ -163,7 +168,11 @@ impl StreamAccumulator {
         }
 
         if !self.tool_calls.is_empty() {
-            let cleaned = clean_accumulated_tool_calls(self.tool_calls);
+            let cleaned = clean_accumulated_tool_calls(
+                self.tool_calls,
+                self.delta_thought_signature,
+                is_gemini,
+            );
             if !cleaned.is_empty()
                 && let Some(obj) = final_msg.as_object_mut()
             {
@@ -175,13 +184,39 @@ impl StreamAccumulator {
     }
 }
 
-fn clean_accumulated_tool_calls(tool_calls: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+fn extract_thought_signature(val: &serde_json::Value) -> Option<&str> {
+    val.get("extra_content")
+        .and_then(|ec| ec.get("google"))
+        .and_then(|g| g.get("thought_signature"))
+        .and_then(|ts| ts.as_str())
+        .filter(|s| !s.is_empty())
+}
+
+fn clean_accumulated_tool_calls(
+    tool_calls: Vec<serde_json::Value>,
+    delta_thought_signature: Option<String>,
+    is_gemini: bool,
+) -> Vec<serde_json::Value> {
     let mut cleaned: Vec<serde_json::Value> = tool_calls
         .into_iter()
-        .filter(|tc| tc.get("id").is_some())
+        .filter(|tc| {
+            tc.get("id").is_some()
+                || tc
+                    .pointer("/function/name")
+                    .and_then(|n| n.as_str())
+                    .is_some_and(|s| !s.is_empty())
+        })
         .collect();
 
-    for tc in &mut cleaned {
+    for (i, tc) in cleaned.iter_mut().enumerate() {
+        if tc.get("id").and_then(|id| id.as_str()).is_none_or(|s| s.is_empty())
+            && let Some(obj) = tc.as_object_mut()
+        {
+            obj.insert(
+                "id".to_string(),
+                serde_json::Value::String(format!("call_stream_{}", i + 1)),
+            );
+        }
         if let Some(func) = tc.get_mut("function").and_then(|f| f.as_object_mut())
             && let Some(name_val) = func.get_mut("name")
             && let Some(name_str) = name_val.as_str()
@@ -192,28 +227,22 @@ fn clean_accumulated_tool_calls(tool_calls: Vec<serde_json::Value>) -> Vec<serde
         }
     }
 
-    let thought_sig = cleaned
-        .iter()
-        .find_map(|tc| {
-            tc.get("extra_content")
-                .and_then(|ec| ec.get("google"))
-                .and_then(|g| g.get("thought_signature"))
-                .and_then(|ts| ts.as_str())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_else(|| FALLBACK_THOUGHT_SIGNATURE.to_string());
+    if is_gemini {
+        let thought_sig = cleaned
+            .iter()
+            .find_map(|tc| extract_thought_signature(tc).map(|s| s.to_string()))
+            .or(delta_thought_signature)
+            .unwrap_or_else(|| FALLBACK_THOUGHT_SIGNATURE.to_string());
 
-    for tc in &mut cleaned {
-        let has_sig = tc
-            .get("extra_content")
-            .and_then(|ec| ec.get("google"))
-            .and_then(|g| g.get("thought_signature"))
-            .is_some();
-        if !has_sig && let Some(obj) = tc.as_object_mut() {
-            obj.insert(
-                "extra_content".to_string(),
-                serde_json::json!({ "google": { "thought_signature": thought_sig } }),
-            );
+        for tc in &mut cleaned {
+            if extract_thought_signature(tc).is_none()
+                && let Some(obj) = tc.as_object_mut()
+            {
+                obj.insert(
+                    "extra_content".to_string(),
+                    serde_json::json!({ "google": { "thought_signature": thought_sig } }),
+                );
+            }
         }
     }
 
@@ -221,13 +250,24 @@ fn clean_accumulated_tool_calls(tool_calls: Vec<serde_json::Value>) -> Vec<serde
 }
 
 fn merge_tool_call(acc: &mut serde_json::Value, delta: &serde_json::Value) {
-    if let Some(id) = delta.get("id") {
+    if let Some(id) = delta.get("id")
+        && id.as_str().is_some_and(|s| !s.is_empty())
+    {
         acc["id"] = id.clone();
     }
-    if let Some(ty) = delta.get("type") {
+    if let Some(ty) = delta.get("type")
+        && ty.as_str().is_some_and(|s| !s.is_empty())
+    {
         acc["type"] = ty.clone();
     }
-    if let Some(extra) = delta.get("extra_content") {
+    if let Some(sig) = extract_thought_signature(delta) {
+        acc["extra_content"] = serde_json::json!({
+            "google": { "thought_signature": sig }
+        });
+    } else if let Some(extra) = delta.get("extra_content")
+        && extra.is_object()
+        && extract_thought_signature(acc).is_none()
+    {
         acc["extra_content"] = extra.clone();
     }
     if let Some(func_delta) = delta.get("function") {
@@ -260,7 +300,8 @@ pub(super) async fn stream_chat_impl(
     tools: Option<Vec<ollama_rs::generation::tools::ToolInfo>>,
     sampling: Option<crate::inference::SamplingConfig>,
 ) -> Result<Pin<Box<dyn Stream<Item = Result<serde_json::Value, miette::Report>> + Send>>> {
-    let serialized_messages = serialize_chat_messages(&messages, &bridge.raw_history);
+    let is_gemini = bridge.mode == crate::inference::AgentMode::Gemini;
+    let serialized_messages = serialize_chat_messages(&messages, &bridge.raw_history, is_gemini);
     let body = build_bridge_chat_body(serialized_messages, tools, true, sampling);
 
     let mut errors = Vec::new();
@@ -313,7 +354,7 @@ pub(super) async fn stream_chat_impl(
                         }
                     }
 
-                    raw_history_clone.lock().push(acc.into_final_assistant_msg());
+                    raw_history_clone.lock().push(acc.into_final_assistant_msg(is_gemini));
                 }));
             }
             Err(e) => {

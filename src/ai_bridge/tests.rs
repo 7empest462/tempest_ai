@@ -12,7 +12,7 @@ fn test_serialize_chat_messages_preserves_ids_and_aligns() {
         ChatMessage::new(MessageRole::User, "Hello".to_string()),
     ];
 
-    let serialized = serialize_chat_messages(&messages, &raw_history);
+    let serialized = serialize_chat_messages(&messages, &raw_history, true);
     assert_eq!(serialized.len(), 2);
     assert_eq!(serialized[0]["role"], "system");
     assert_eq!(serialized[0]["content"], "Initial System Prompt");
@@ -60,7 +60,7 @@ fn test_serialize_chat_messages_preserves_ids_and_aligns() {
 
     messages[0].content = "Updated System Prompt with Runway Report".to_string();
 
-    let serialized = serialize_chat_messages(&messages, &raw_history);
+    let serialized = serialize_chat_messages(&messages, &raw_history, true);
     assert_eq!(serialized.len(), 4);
 
     assert_eq!(serialized[0]["role"], "system");
@@ -87,7 +87,7 @@ fn test_serialize_chat_messages_preserves_ids_and_aligns() {
 
     messages.remove(0);
     messages.remove(0);
-    let compacted_serialized = serialize_chat_messages(&messages, &raw_history);
+    let compacted_serialized = serialize_chat_messages(&messages, &raw_history, true);
 
     assert_eq!(compacted_serialized.len(), 2);
     assert_eq!(compacted_serialized[0]["role"], "assistant");
@@ -118,7 +118,7 @@ fn test_serialize_chat_messages_demangles_tool_names() {
         },
     ];
 
-    let serialized = serialize_chat_messages(&messages, &raw_history);
+    let serialized = serialize_chat_messages(&messages, &raw_history, true);
     assert_eq!(serialized.len(), 3);
     assert_eq!(serialized[2]["role"], "assistant");
     assert_eq!(
@@ -144,7 +144,7 @@ fn test_serialize_chat_messages_with_injected_contexts() {
         ),
     ];
 
-    let serialized_turn1 = serialize_chat_messages(&messages_turn1, &raw_history);
+    let serialized_turn1 = serialize_chat_messages(&messages_turn1, &raw_history, true);
     assert_eq!(serialized_turn1.len(), 3);
     assert_eq!(serialized_turn1[1]["role"], "system");
     assert_eq!(serialized_turn1[2]["role"], "user");
@@ -164,7 +164,7 @@ fn test_serialize_chat_messages_with_injected_contexts() {
         ChatMessage::new(MessageRole::User, "How are you?".to_string()),
     ];
 
-    let serialized_turn2 = serialize_chat_messages(&messages_turn2, &raw_history);
+    let serialized_turn2 = serialize_chat_messages(&messages_turn2, &raw_history, true);
 
     assert_eq!(serialized_turn2.len(), 5);
     assert_eq!(serialized_turn2[3]["role"], "assistant");
@@ -186,4 +186,32 @@ fn test_mlx_provider_url() {
     let bridge_custom =
         TempestAiBridge::new(provider_custom, vec!["mlx-model".to_string()]).unwrap();
     assert_eq!(bridge_custom.base_url, "http://127.0.0.1:8080/v1");
+}
+
+#[test]
+fn test_gemini_thought_signature_fallback_and_non_gemini_isolation() {
+    let mut assistant_msg = ChatMessage::new(MessageRole::Assistant, "".to_string());
+    assistant_msg.tool_calls = vec![ToolCall {
+        function: ToolCallFunction {
+            name: "run_command".to_string(),
+            arguments: serde_json::json!({"command": "rust-doctor"}),
+        },
+    }];
+    let messages = vec![
+        ChatMessage::new(MessageRole::User, "run rust-doctor".to_string()),
+        assistant_msg,
+    ];
+
+    // Gemini gets the official skip_thought_signature_validator sentinel
+    let gemini_hist = Arc::new(Mutex::new(Vec::new()));
+    let gemini_serialized = serialize_chat_messages(&messages, &gemini_hist, true);
+    assert_eq!(
+        gemini_serialized[1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+        "skip_thought_signature_validator"
+    );
+
+    // Non-Gemini providers do not get Gemini-only extra_content injected
+    let openai_hist = Arc::new(Mutex::new(Vec::new()));
+    let openai_serialized = serialize_chat_messages(&messages, &openai_hist, false);
+    assert!(openai_serialized[1]["tool_calls"][0].get("extra_content").is_none());
 }
